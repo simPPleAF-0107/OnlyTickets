@@ -9,8 +9,10 @@ from app.api.v1 import (
     categories,
     cities,
     events,
+    favorites,
     payments,
     schedules,
+    tickets,
     venues,
 )
 
@@ -24,4 +26,6 @@ router.include_router(venues.router, prefix="/venues", tags=["Venues"])
 router.include_router(schedules.router, prefix="/schedules", tags=["Schedules"])
 router.include_router(bookings.router, prefix="/bookings", tags=["Bookings"])
 router.include_router(payments.router, prefix="/payments", tags=["Payments"])
+router.include_router(favorites.router, prefix="/favorites", tags=["Favorites"])
+router.include_router(tickets.router, prefix="/tickets", tags=["Tickets"])
 router.include_router(admin.router, prefix="/admin", tags=["Admin"])

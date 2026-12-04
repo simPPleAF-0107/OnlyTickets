@@ -1,44 +1,82 @@
 """Schedule and seat map API routes."""
 
-from fastapi import APIRouter, Depends, HTTPException
-from sqlalchemy import select, func
-from sqlalchemy.ext.asyncio import AsyncSession
+from __future__ import annotations
 
+from datetime import datetime, timezone
+
+from fastapi import APIRouter, Depends, HTTPException
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import selectinload
+
+from app.core.validators import is_valid_uuid
 from app.database import get_async_session
-from app.modules.events.models import EventSchedule
-from app.modules.inventory.models import EventSeatInventory, EventPricing, TicketCategory
+from app.modules.events.models import Event, EventSchedule
+from app.modules.inventory.models import EventSeatInventory, TicketCategory
 from app.modules.venues.models import VenueSeat, VenueSection
+from app.modules.venues.models import Venue
 
 router = APIRouter()
 
 
+async def _resolve_schedule(db: AsyncSession, schedule_id: str) -> EventSchedule | None:
+    """Resolve schedule UUID, or map well-known demo aliases to the first live schedule."""
+    if is_valid_uuid(schedule_id):
+        res = await db.execute(
+            select(EventSchedule)
+            .options(selectinload(EventSchedule.event))
+            .where(EventSchedule.id == schedule_id)
+        )
+        return res.scalar_one_or_none()
+
+    if schedule_id in ("demo", "sched-1"):
+        now = datetime.now(timezone.utc)
+        res = await db.execute(
+            select(EventSchedule)
+            .options(selectinload(EventSchedule.event))
+            .join(EventSchedule.event)
+            .where(
+                Event.status == "PUBLISHED",
+                EventSchedule.status.in_(("SCHEDULED", "LIVE")),
+                (EventSchedule.booking_opens_at == None) | (EventSchedule.booking_opens_at <= now),
+            )
+            .order_by(EventSchedule.starts_at)
+            .limit(1)
+        )
+        return res.scalar_one_or_none()
+
+    return None
+
+
 @router.get("/{schedule_id}/seat-map")
 async def get_seat_map(schedule_id: str, db: AsyncSession = Depends(get_async_session)):
-    """Get complete seat map with inventory for a schedule."""
-    # Verify schedule exists
-    sched_result = await db.execute(
-        select(EventSchedule).where(EventSchedule.id == schedule_id)
-    )
-    schedule = sched_result.scalar_one_or_none()
+    """Get complete 3D seat map with live inventory status for a schedule."""
+    schedule = await _resolve_schedule(db, schedule_id)
     if not schedule:
         raise HTTPException(status_code=404, detail="Schedule not found")
 
-    # Get all inventory with seat and section info
+    venue_res = await db.execute(select(Venue).where(Venue.id == schedule.venue_id))
+    venue = venue_res.scalar_one_or_none()
+
     inv_result = await db.execute(
         select(EventSeatInventory, VenueSeat, VenueSection, TicketCategory)
         .join(VenueSeat, EventSeatInventory.venue_seat_id == VenueSeat.id)
         .join(VenueSection, VenueSeat.section_id == VenueSection.id)
         .join(TicketCategory, EventSeatInventory.ticket_category_id == TicketCategory.id)
-        .where(EventSeatInventory.event_schedule_id == schedule_id)
+        .where(EventSeatInventory.event_schedule_id == schedule.id)
         .order_by(VenueSection.display_order, VenueSeat.row_label, VenueSeat.seat_number)
     )
     rows = inv_result.all()
 
-    # Build section summary
+    now = datetime.now(timezone.utc)
     sections_map: dict[str, dict] = {}
     seats = []
 
     for inv, seat, section, category in rows:
+        effective_status = inv.status
+        if effective_status == "HELD" and inv.hold_expires_at and inv.hold_expires_at < now:
+            effective_status = "AVAILABLE"
+
         if section.id not in sections_map:
             sections_map[section.id] = {
                 "id": section.id,
@@ -49,34 +87,44 @@ async def get_seat_map(schedule_id: str, db: AsyncSession = Depends(get_async_se
                 "starting_price_minor": inv.price_minor,
             }
         sec = sections_map[section.id]
-        if inv.status == "AVAILABLE":
+        if effective_status == "AVAILABLE":
             sec["available_count"] += 1
         if inv.price_minor < sec["starting_price_minor"]:
             sec["starting_price_minor"] = inv.price_minor
 
-        seats.append({
-            "id": seat.id,
-            "inventory_id": inv.id,
-            "section_id": section.id,
-            "row": seat.row_label,
-            "number": seat.seat_number,
-            "position": {"x": seat.position_x, "y": seat.position_y, "z": seat.position_z},
-            "rotation": {"x": seat.rotation_x, "y": seat.rotation_y, "z": seat.rotation_z},
-            "eye_height": seat.eye_height,
-            "view_target": seat.view_target,
-            "status": inv.status,
-            "category_id": inv.ticket_category_id,
-            "category_color": category.color_hex,
-            "category_name": category.name,
-            "price_minor": inv.price_minor,
-            "is_accessible": seat.is_accessible,
-        })
+        seats.append(
+            {
+                "id": seat.id,
+                "inventory_id": inv.id,
+                "section_id": section.id,
+                "section_code": section.section_code,
+                "section_name": section.name,
+                "row": seat.row_label,
+                "number": seat.seat_number,
+                "position": {"x": seat.position_x, "y": seat.position_y, "z": seat.position_z},
+                "rotation": {"x": seat.rotation_x, "y": seat.rotation_y, "z": seat.rotation_z},
+                "eye_height": seat.eye_height,
+                "view_target": seat.view_target,
+                "status": effective_status,
+                "category_id": inv.ticket_category_id,
+                "category_color": category.color_hex,
+                "category_name": category.name,
+                "price_minor": inv.price_minor,
+                "is_accessible": seat.is_accessible,
+            }
+        )
 
     return {
         "success": True,
         "data": {
-            "schedule_id": schedule_id,
+            "schedule_id": schedule.id,
+            "event_id": schedule.event_id,
+            "event_title": schedule.event.title if schedule.event else None,
+            "event_slug": schedule.event.slug if schedule.event else None,
+            "starts_at": schedule.starts_at.isoformat(),
             "venue_id": schedule.venue_id,
+            "venue_name": venue.name if venue else None,
+            "venue_type": venue.venue_type if venue else "CINEMA",
             "configuration_id": schedule.venue_configuration_id,
             "sections": list(sections_map.values()),
             "seats": seats,

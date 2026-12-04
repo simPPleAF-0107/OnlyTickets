@@ -97,8 +97,8 @@ class AuthService:
 
         return otp_record
 
-    async def verify_otp_code(self, verification_id: str, otp: str) -> bool:
-        """Verify an OTP and mark phone as verified."""
+    async def verify_otp_code(self, verification_id: str, otp: str) -> User | None:
+        """Verify an OTP, mark phone as verified, and return the matching User if registered."""
         result = await self.db.execute(
             select(OTPVerification).where(OTPVerification.id == verification_id)
         )
@@ -123,7 +123,6 @@ class AuthService:
 
         record.verified_at = datetime.now(timezone.utc)
 
-        # Mark user phone as verified
         user_result = await self.db.execute(
             select(User).where(User.phone_number == record.phone_number)
         )
@@ -132,7 +131,11 @@ class AuthService:
             user.phone_verified_at = datetime.now(timezone.utc)
 
         await self.db.flush()
-        return True
+        return user
+
+    def issue_tokens(self, user: User) -> tuple[str, str]:
+        """Issue fresh access and refresh JWTs for *user*."""
+        return create_access_token(user.id), create_refresh_token(user.id)
 
     async def get_user_by_id(self, user_id: str) -> User | None:
         result = await self.db.execute(select(User).where(User.id == user_id))

@@ -30,6 +30,9 @@ def test_expected_v1_routes_are_registered():
         "/api/v1/schedules/{schedule_id}/seat-map",
         "/api/v1/bookings/hold",
         "/api/v1/payments/create-order",
+        "/api/v1/favorites",
+        "/api/v1/favorites/{event_id_or_slug}",
+        "/api/v1/tickets/{ticket_code}",
         "/api/v1/admin/events",
         "/api/v1/admin/holds/expire",
     }

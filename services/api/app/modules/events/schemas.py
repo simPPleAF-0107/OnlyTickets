@@ -35,6 +35,15 @@ class EventResponse(BaseModel):
     currency: str
     tags: list | None
     created_at: datetime
+    category_name: str | None = None
+    category_slug: str | None = None
+    venue_name: str | None = None
+    venue_slug: str | None = None
+    city_name: str | None = None
+    next_schedule_id: str | None = None
+    next_starts_at: datetime | None = None
+    booking_opens_at: datetime | None = None
+    is_upcoming: bool = False
 
 
 class EventDetailResponse(EventResponse):
