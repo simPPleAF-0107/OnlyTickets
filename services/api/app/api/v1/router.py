@@ -1,0 +1,16 @@
+"""V1 API router aggregator."""
+
+from fastapi import APIRouter
+
+from app.api.v1 import auth, cities, categories, events, venues, schedules, bookings, payments
+
+router = APIRouter(prefix="/api/v1")
+
+router.include_router(auth.router, prefix="/auth", tags=["Authentication"])
+router.include_router(cities.router, prefix="/cities", tags=["Cities"])
+router.include_router(categories.router, prefix="/categories", tags=["Categories"])
+router.include_router(events.router, prefix="/events", tags=["Events"])
+router.include_router(venues.router, prefix="/venues", tags=["Venues"])
+router.include_router(schedules.router, prefix="/schedules", tags=["Schedules"])
+router.include_router(bookings.router, prefix="/bookings", tags=["Bookings"])
+router.include_router(payments.router, prefix="/payments", tags=["Payments"])
