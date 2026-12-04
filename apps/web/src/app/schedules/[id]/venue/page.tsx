@@ -1,11 +1,15 @@
 "use client";
 
-import { useState, useRef, useMemo, useCallback, useEffect } from "react";
+import { Suspense, useState, useRef, useMemo, useCallback, useEffect } from "react";
+import { useParams, useRouter } from "next/navigation";
+import Link from "next/link";
 import { Canvas, useFrame, useThree } from "@react-three/fiber";
 import { OrbitControls, Html, PerspectiveCamera } from "@react-three/drei";
 import * as THREE from "three";
 import Badge from "@/components/ui/Badge";
 import Button from "@/components/ui/Button";
+import { useVenueStore } from "@/stores/venueStore";
+import type { Seat, SeatCategory } from "@/types";
 
 // ═══════════════════════════════════════════════════════════════════
 // TYPES
@@ -15,6 +19,7 @@ interface SeatData {
   id: string;
   section: string;
   sectionName: string;
+  seatCategory: SeatCategory;
   row: string;
   number: string;
   position: [number, number, number];
@@ -23,64 +28,91 @@ interface SeatData {
   price: number;
   status: "AVAILABLE" | "SOLD" | "HELD";
   categoryName: string;
+  isAccessible: boolean;
 }
 
 type CameraMode = "OVERVIEW" | "POV";
+
+interface CameraPreset {
+  position: [number, number, number];
+  target: [number, number, number];
+}
+
+const SECTION_PRESETS: Record<string, CameraPreset> = {
+  OVERVIEW: { position: [0, 15, 14], target: [0, 0, -2] },
+  PLATINUM: { position: [0, 5.5, 1.5], target: [0, 0.3, -5.5] },
+  GOLD: { position: [0, 7.5, 5.5], target: [0, 1.0, -1.8] },
+  SILVER: { position: [0, 9.5, 10.0], target: [0, 1.8, 2.8] },
+  GENERAL: { position: [0, 11.5, 13.5], target: [0, 2.6, 6.5] },
+};
 
 // ═══════════════════════════════════════════════════════════════════
 // DETERMINISTIC PSEUDO-RANDOM (avoids Next.js prerender Math.random error)
 // ═══════════════════════════════════════════════════════════════════
 
 function mulberry32(seed: number) {
+  let state = seed;
   return function () {
-    let t = (seed += 0x6d2b79f5);
-    t = Math.imul(t ^ (t >>> 15), t | 1);
-    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    state = (state + 0x6d2b79f5) | 0;
+    let t = Math.imul(state ^ (state >>> 15), 1 | state);
+    t ^= t + Math.imul(t ^ (t >>> 7), 61 | t);
     return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
   };
 }
 
 // ═══════════════════════════════════════════════════════════════════
-// SEAT GENERATION — Procedural cinema with ~200 seats
+// SEAT GENERATION — Procedural venue (~196 seats across 4 price tiers)
 // ═══════════════════════════════════════════════════════════════════
 
 function generateSeats(): SeatData[] {
   const seats: SeatData[] = [];
-  const rng = mulberry32(42); // deterministic seed
+  const rng = mulberry32(42);
 
-  const sections = [
-    { code: "PLATINUM", name: "Platinum", rows: ["A", "B", "C"], seatsPerRow: [12, 14, 14], color: "#A855F7", price: 5000, startZ: -6 },
-    { code: "GOLD", name: "Gold", rows: ["D", "E", "F", "G"], seatsPerRow: [14, 14, 14, 14], color: "#D9AA43", price: 3500, startZ: -3 },
-    { code: "SILVER", name: "Silver", rows: ["H", "I", "J", "K"], seatsPerRow: [15, 15, 15, 15], color: "#6B8CFF", price: 2000, startZ: 1.5 },
-    { code: "GENERAL", name: "General", rows: ["L", "M", "N"], seatsPerRow: [15, 15, 14], color: "#36B889", price: 800, startZ: 5.5 },
+  const sections: Array<{
+    code: string;
+    name: string;
+    seatCategory: SeatCategory;
+    rows: string[];
+    seatsPerRow: number[];
+    color: string;
+    price: number;
+    startZ: number;
+    baseY: number;
+  }> = [
+    { code: "PLATINUM", name: "Platinum", seatCategory: "platinum", rows: ["A", "B", "C"], seatsPerRow: [12, 14, 14], color: "#A855F7", price: 5000, startZ: -6, baseY: 0 },
+    { code: "GOLD", name: "Gold", seatCategory: "gold", rows: ["D", "E", "F", "G"], seatsPerRow: [14, 14, 14, 14], color: "#D9AA43", price: 3500, startZ: -3, baseY: 0.6 },
+    { code: "SILVER", name: "Silver", seatCategory: "silver", rows: ["H", "I", "J", "K"], seatsPerRow: [15, 15, 15, 15], color: "#6B8CFF", price: 2000, startZ: 1.5, baseY: 1.6 },
+    { code: "GENERAL", name: "General", seatCategory: "general", rows: ["L", "M", "N"], seatsPerRow: [15, 15, 14], color: "#36B889", price: 800, startZ: 5.5, baseY: 2.4 },
   ];
 
   sections.forEach((section) => {
     section.rows.forEach((row, rowIdx) => {
       const numSeats = section.seatsPerRow[rowIdx];
       const z = section.startZ + rowIdx * 1.1;
-      const y = rowIdx * 0.2 + (section.code === "PLATINUM" ? 0 : section.code === "GOLD" ? 0.6 : section.code === "SILVER" ? 1.6 : 2.4);
+      const y = section.baseY + rowIdx * 0.2;
       const spacing = 0.6;
       const startX = -((numSeats - 1) * spacing) / 2;
 
       for (let i = 0; i < numSeats; i++) {
         const x = startX + i * spacing;
-        // Deterministic sold status for demo
         const rand = rng();
         const status: SeatData["status"] = rand < 0.15 ? "SOLD" : rand < 0.2 ? "HELD" : "AVAILABLE";
+        const yaw = -Math.atan2(x, Math.max(1, z - -9)) * 0.35;
 
         seats.push({
           id: `${section.code}-${row}-${i + 1}`,
           section: section.code,
           sectionName: section.name,
+          seatCategory: section.seatCategory,
           row,
           number: String(i + 1),
           position: [x, y, z],
-          rotation: [0, 0, 0],
+          rotation: [0, yaw, 0],
           color: section.color,
           price: section.price,
           status,
           categoryName: section.name,
+          isAccessible: i === 0 && (row === "L" || row === "M"),
         });
       }
     });
@@ -96,25 +128,35 @@ function generateSeats(): SeatData[] {
 function Stage() {
   return (
     <group position={[0, 0.5, -9]}>
-      {/* Screen */}
+      {/* Screen / Stage Backing */}
       <mesh position={[0, 2.5, 0]}>
-        <boxGeometry args={[12, 5, 0.1]} />
-        <meshStandardMaterial color="#1a1a2e" emissive="#111128" emissiveIntensity={0.3} />
+        <boxGeometry args={[12, 5, 0.12]} />
+        <meshStandardMaterial color="#181b28" emissive="#101324" emissiveIntensity={0.4} />
       </mesh>
-      {/* Screen glow */}
-      <mesh position={[0, 2.5, 0.06]}>
-        <planeGeometry args={[11.5, 4.5]} />
-        <meshStandardMaterial color="#16213e" emissive="#0f3460" emissiveIntensity={0.8} />
+      {/* Ambient Stage Projection */}
+      <mesh position={[0, 2.5, 0.08]}>
+        <planeGeometry args={[11.4, 4.4]} />
+        <meshStandardMaterial
+          color="#16213e"
+          emissive="#2b458f"
+          emissiveIntensity={0.9}
+          roughness={0.4}
+        />
       </mesh>
-      {/* Stage floor */}
-      <mesh position={[0, -0.4, 0.5]} rotation={[-Math.PI / 2, 0, 0]}>
-        <planeGeometry args={[14, 3]} />
-        <meshStandardMaterial color="#1B1E25" />
+      {/* Illuminated Stage Apron */}
+      <mesh position={[0, -0.4, 0.8]} rotation={[-Math.PI / 2, 0, 0]}>
+        <planeGeometry args={[14, 3.2]} />
+        <meshStandardMaterial color="#1B1E25" roughness={0.6} />
       </mesh>
-      {/* Stage text */}
+      {/* Accent light bar */}
+      <mesh position={[0, -0.38, 2.38]}>
+        <boxGeometry args={[13.6, 0.06, 0.08]} />
+        <meshStandardMaterial color="#FF6542" emissive="#FF6542" emissiveIntensity={1.5} />
+      </mesh>
+      {/* Stage label */}
       <Html position={[0, 2.5, 0.2]} center>
-        <div className="text-white/30 text-xs font-bold tracking-widest select-none pointer-events-none">
-          SCREEN
+        <div className="text-white/40 text-xs font-bold tracking-[0.35em] select-none pointer-events-none">
+          STAGE / SCREEN
         </div>
       </Html>
     </group>
@@ -126,27 +168,40 @@ function VenueWalls() {
     <group>
       {/* Floor */}
       <mesh position={[0, -0.6, 0]} rotation={[-Math.PI / 2, 0, 0]}>
-        <planeGeometry args={[20, 25]} />
-        <meshStandardMaterial color="#0d0e12" />
+        <planeGeometry args={[22, 26]} />
+        <meshStandardMaterial color="#0d0e12" roughness={0.9} />
+      </mesh>
+      {/* Stepped tier risers */}
+      <mesh position={[0, -0.1, -1.5]}>
+        <boxGeometry args={[13, 0.5, 4.4]} />
+        <meshStandardMaterial color="#13151c" />
+      </mesh>
+      <mesh position={[0, 0.85, 3.2]}>
+        <boxGeometry args={[13, 0.7, 4.4]} />
+        <meshStandardMaterial color="#141720" />
+      </mesh>
+      <mesh position={[0, 1.85, 6.7]}>
+        <boxGeometry args={[13, 0.7, 3.5]} />
+        <meshStandardMaterial color="#161923" />
       </mesh>
       {/* Ceiling */}
-      <mesh position={[0, 8, 0]} rotation={[Math.PI / 2, 0, 0]}>
-        <planeGeometry args={[20, 25]} />
+      <mesh position={[0, 8.5, 0]} rotation={[Math.PI / 2, 0, 0]}>
+        <planeGeometry args={[22, 26]} />
         <meshStandardMaterial color="#0a0b0e" />
       </mesh>
       {/* Left wall */}
-      <mesh position={[-10, 3.5, 0]} rotation={[0, Math.PI / 2, 0]}>
-        <planeGeometry args={[25, 9]} />
+      <mesh position={[-10.5, 3.8, 0]} rotation={[0, Math.PI / 2, 0]}>
+        <planeGeometry args={[26, 9.2]} />
         <meshStandardMaterial color="#111318" />
       </mesh>
       {/* Right wall */}
-      <mesh position={[10, 3.5, 0]} rotation={[0, -Math.PI / 2, 0]}>
-        <planeGeometry args={[25, 9]} />
+      <mesh position={[10.5, 3.8, 0]} rotation={[0, -Math.PI / 2, 0]}>
+        <planeGeometry args={[26, 9.2]} />
         <meshStandardMaterial color="#111318" />
       </mesh>
       {/* Back wall */}
-      <mesh position={[0, 3.5, 10]} rotation={[0, Math.PI, 0]}>
-        <planeGeometry args={[20, 9]} />
+      <mesh position={[0, 3.8, 10.5]} rotation={[0, Math.PI, 0]}>
+        <planeGeometry args={[22, 9.2]} />
         <meshStandardMaterial color="#111318" />
       </mesh>
     </group>
@@ -155,13 +210,15 @@ function VenueWalls() {
 
 function SeatInstances({
   seats,
-  selectedSeatId,
+  focusedSeatId,
+  selectedSeatIds,
   hoveredSeatId,
   onSeatClick,
   onSeatHover,
 }: {
   seats: SeatData[];
-  selectedSeatId: string | null;
+  focusedSeatId: string | null;
+  selectedSeatIds: Set<string>;
   hoveredSeatId: string | null;
   onSeatClick: (seat: SeatData) => void;
   onSeatHover: (seatId: string | null) => void;
@@ -170,20 +227,27 @@ function SeatInstances({
   const tempObject = useMemo(() => new THREE.Object3D(), []);
   const tempColor = useMemo(() => new THREE.Color(), []);
 
-  useMemo(() => {
-    if (!meshRef.current) return;
+  useEffect(() => {
     const mesh = meshRef.current;
+    if (!mesh) return;
 
     seats.forEach((seat, i) => {
       tempObject.position.set(...seat.position);
+      tempObject.rotation.set(...seat.rotation);
+      const isSelected = selectedSeatIds.has(seat.id) || seat.id === focusedSeatId;
+      const scale = isSelected ? 1.12 : seat.id === hoveredSeatId ? 1.08 : 1.0;
+      tempObject.scale.set(scale, scale, scale);
       tempObject.updateMatrix();
       mesh.setMatrixAt(i, tempObject.matrix);
 
       let color = seat.color;
       if (seat.status === "SOLD") color = "#555861";
       else if (seat.status === "HELD") color = "#E7B451";
-      if (seat.id === selectedSeatId) color = "#FF6542";
-      else if (seat.id === hoveredSeatId && seat.status === "AVAILABLE") color = "#ffffff";
+      if (selectedSeatIds.has(seat.id)) color = "#FF6542";
+      if (seat.id === focusedSeatId) color = "#FF7D5E";
+      else if (seat.id === hoveredSeatId && seat.status === "AVAILABLE" && !selectedSeatIds.has(seat.id)) {
+        color = "#FFFFFF";
+      }
 
       tempColor.set(color);
       mesh.setColorAt(i, tempColor);
@@ -191,35 +255,58 @@ function SeatInstances({
 
     mesh.instanceMatrix.needsUpdate = true;
     if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
-  }, [seats, selectedSeatId, hoveredSeatId, tempObject, tempColor]);
+  }, [seats, focusedSeatId, selectedSeatIds, hoveredSeatId, tempObject, tempColor]);
+
+  const hoveredSeat = useMemo(
+    () => (hoveredSeatId ? seats.find((s) => s.id === hoveredSeatId) ?? null : null),
+    [seats, hoveredSeatId],
+  );
 
   return (
-    <instancedMesh
-      ref={meshRef}
-      args={[undefined, undefined, seats.length]}
-      onPointerMove={(e) => {
-        e.stopPropagation();
-        const idx = e.instanceId;
-        if (idx !== undefined && seats[idx]?.status === "AVAILABLE") {
-          onSeatHover(seats[idx].id);
-          document.body.style.cursor = "pointer";
-        }
-      }}
-      onPointerOut={() => {
-        onSeatHover(null);
-        document.body.style.cursor = "default";
-      }}
-      onClick={(e) => {
-        e.stopPropagation();
-        const idx = e.instanceId;
-        if (idx !== undefined && seats[idx]?.status === "AVAILABLE") {
-          onSeatClick(seats[idx]);
-        }
-      }}
-    >
-      <boxGeometry args={[0.45, 0.35, 0.4]} />
-      <meshStandardMaterial />
-    </instancedMesh>
+    <>
+      <instancedMesh
+        ref={meshRef}
+        args={[undefined, undefined, seats.length]}
+        onPointerMove={(e) => {
+          e.stopPropagation();
+          const idx = e.instanceId;
+          if (idx !== undefined && seats[idx]?.status === "AVAILABLE") {
+            onSeatHover(seats[idx].id);
+            document.body.style.cursor = "pointer";
+          } else {
+            onSeatHover(null);
+            document.body.style.cursor = "default";
+          }
+        }}
+        onPointerOut={() => {
+          onSeatHover(null);
+          document.body.style.cursor = "default";
+        }}
+        onClick={(e) => {
+          e.stopPropagation();
+          const idx = e.instanceId;
+          if (idx !== undefined && seats[idx]?.status === "AVAILABLE") {
+            onSeatClick(seats[idx]);
+          }
+        }}
+      >
+        <boxGeometry args={[0.45, 0.35, 0.4]} />
+        <meshStandardMaterial roughness={0.5} metalness={0.15} />
+      </instancedMesh>
+
+      {hoveredSeat && (
+        <Html position={[hoveredSeat.position[0], hoveredSeat.position[1] + 0.65, hoveredSeat.position[2]]} center>
+          <div className="glass-strong px-2.5 py-1 rounded-lg text-[11px] whitespace-nowrap pointer-events-none shadow-lg">
+            <span className="font-semibold text-white">
+              {hoveredSeat.sectionName} · {hoveredSeat.row}{hoveredSeat.number}
+            </span>
+            <span className="text-accent-coral ml-1.5 font-bold">
+              ₹{hoveredSeat.price.toLocaleString("en-IN")}
+            </span>
+          </div>
+        </Html>
+      )}
+    </>
   );
 }
 
@@ -227,21 +314,40 @@ function CameraController({
   mode,
   targetPosition,
   targetLookAt,
+  transitionKey,
 }: {
   mode: CameraMode;
   targetPosition: THREE.Vector3;
   targetLookAt: THREE.Vector3;
+  transitionKey: number;
 }) {
   const { camera } = useThree();
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const controlsRef = useRef<any>(null);
+  const animatingRef = useRef(true);
 
-  useFrame(() => {
-    if (mode === "POV") {
-      camera.position.lerp(targetPosition, 0.04);
+  useEffect(() => {
+    animatingRef.current = true;
+  }, [mode, transitionKey, targetPosition, targetLookAt]);
+
+  useFrame((_, delta) => {
+    if (!animatingRef.current) return;
+
+    const factor = 1 - Math.exp(-5 * delta);
+    camera.position.lerp(targetPosition, factor);
+
+    if (controlsRef.current) {
+      controlsRef.current.target.lerp(targetLookAt, factor);
+      controlsRef.current.update();
+    }
+
+    if (camera.position.distanceTo(targetPosition) < 0.08) {
+      camera.position.copy(targetPosition);
       if (controlsRef.current) {
-        controlsRef.current.target.lerp(targetLookAt, 0.04);
+        controlsRef.current.target.copy(targetLookAt);
         controlsRef.current.update();
       }
+      animatingRef.current = false;
     }
   });
 
@@ -251,11 +357,10 @@ function CameraController({
       enablePan={mode === "OVERVIEW"}
       enableZoom={true}
       enableRotate={true}
-      minDistance={mode === "POV" ? 0.1 : 5}
-      maxDistance={mode === "POV" ? 3 : 40}
-      minPolarAngle={mode === "POV" ? 0.5 : 0.2}
-      maxPolarAngle={mode === "POV" ? 2.2 : Math.PI / 2.1}
-      target={mode === "OVERVIEW" ? new THREE.Vector3(0, 0, 0) : targetLookAt}
+      minDistance={mode === "POV" ? 0.05 : 4}
+      maxDistance={mode === "POV" ? 2.5 : 38}
+      minPolarAngle={mode === "POV" ? 0.45 : 0.2}
+      maxPolarAngle={mode === "POV" ? 2.15 : Math.PI / 2.08}
       dampingFactor={0.08}
       enableDamping
     />
@@ -263,69 +368,151 @@ function CameraController({
 }
 
 // ═══════════════════════════════════════════════════════════════════
-// MAIN PAGE
+// MAIN VENUE CONTENT
 // ═══════════════════════════════════════════════════════════════════
 
-export default function VenuePage() {
+function VenueViewerContent() {
+  const params = useParams();
+  const router = useRouter();
+  const scheduleId = (params?.id as string) || "demo";
+
   const seats = useMemo(() => generateSeats(), []);
-  const [selectedSeat, setSelectedSeat] = useState<SeatData | null>(null);
+  const [focusedSeat, setFocusedSeat] = useState<SeatData | null>(null);
   const [hoveredSeatId, setHoveredSeatId] = useState<string | null>(null);
   const [cameraMode, setCameraMode] = useState<CameraMode>("OVERVIEW");
   const [selectedSeats, setSelectedSeats] = useState<SeatData[]>([]);
+  const [activePreset, setActivePreset] = useState<string>("OVERVIEW");
+  const [transitionKey, setTransitionKey] = useState(0);
 
-  const overviewPos = useMemo(() => new THREE.Vector3(0, 15, 14), []);
-  const overviewTarget = useMemo(() => new THREE.Vector3(0, 0, -2), []);
+  const venueStore = useVenueStore();
+
+  const presetPose = SECTION_PRESETS[activePreset] ?? SECTION_PRESETS.OVERVIEW;
+  const overviewPos = useMemo(
+    () => new THREE.Vector3(...presetPose.position),
+    [presetPose],
+  );
+  const overviewTarget = useMemo(
+    () => new THREE.Vector3(...presetPose.target),
+    [presetPose],
+  );
 
   const povPosition = useMemo(() => {
-    if (!selectedSeat) return overviewPos;
-    const [x, y, z] = selectedSeat.position;
+    if (!focusedSeat) return overviewPos;
+    const [x, y, z] = focusedSeat.position;
     return new THREE.Vector3(x, y + 1.2, z);
-  }, [selectedSeat, overviewPos]);
+  }, [focusedSeat, overviewPos]);
 
-  const povTarget = useMemo(() => {
-    return new THREE.Vector3(0, 2.5, -9);
-  }, []);
+  const povTarget = useMemo(() => new THREE.Vector3(0, 2.5, -9), []);
+
+  const selectedSeatIds = useMemo(
+    () => new Set(selectedSeats.map((s) => s.id)),
+    [selectedSeats],
+  );
 
   const handleSeatClick = useCallback((seat: SeatData) => {
-    setSelectedSeat(seat);
-    setCameraMode("OVERVIEW");
+    setFocusedSeat(seat);
   }, []);
 
   const handleViewFromSeat = () => {
-    if (selectedSeat) setCameraMode("POV");
+    if (!focusedSeat) return;
+    setCameraMode("POV");
+    setTransitionKey((k) => k + 1);
   };
 
   const handleBackToOverview = () => {
     setCameraMode("OVERVIEW");
+    setTransitionKey((k) => k + 1);
   };
 
-  const handleAddSeat = () => {
-    if (selectedSeat && !selectedSeats.find((s) => s.id === selectedSeat.id)) {
-      setSelectedSeats([...selectedSeats, selectedSeat]);
+  const handlePresetClick = (sectionKey: string) => {
+    setActivePreset(sectionKey);
+    setCameraMode("OVERVIEW");
+    setTransitionKey((k) => k + 1);
+  };
+
+  const handleToggleSeat = (seat: SeatData) => {
+    if (selectedSeatIds.has(seat.id)) {
+      setSelectedSeats((prev) => prev.filter((s) => s.id !== seat.id));
+    } else if (selectedSeats.length < 10) {
+      setSelectedSeats((prev) => [...prev, seat]);
     }
   };
 
   const handleRemoveSeat = (seatId: string) => {
-    setSelectedSeats(selectedSeats.filter((s) => s.id !== seatId));
+    setSelectedSeats((prev) => prev.filter((s) => s.id !== seatId));
+  };
+
+  const handleProceedToCheckout = () => {
+    if (selectedSeats.length === 0) return;
+    venueStore.clearSeats();
+    selectedSeats.forEach((s) => {
+      const storeSeat: Seat = {
+        id: s.id,
+        sectionId: s.section,
+        row: Number(s.row.charCodeAt(0) - 64),
+        number: Number(s.number),
+        category: s.seatCategory,
+        status: "selected",
+        price: s.price,
+        position: { x: s.position[0], y: s.position[1], z: s.position[2] },
+      };
+      venueStore.addSeat(storeSeat);
+    });
+    if (typeof window !== "undefined") {
+      sessionStorage.setItem(
+        "venu_pending_checkout",
+        JSON.stringify({ scheduleId, seats: selectedSeats }),
+      );
+    }
+    router.push(`/checkout/${scheduleId}`);
   };
 
   const totalPrice = selectedSeats.reduce((sum, s) => sum + s.price, 0);
+  const isFocusedSelected = focusedSeat ? selectedSeatIds.has(focusedSeat.id) : false;
 
   return (
     <main className="h-screen flex flex-col bg-bg-primary overflow-hidden">
       {/* Top bar */}
-      <div className="glass-strong border-b border-border-subtle px-4 py-3 flex items-center justify-between z-10">
-        <div className="flex items-center gap-4">
-          <a href="/events" className="text-text-secondary hover:text-text-primary transition-colors">
+      <div className="glass-strong border-b border-border-subtle px-4 py-3 flex items-center justify-between gap-3 z-10">
+        <div className="flex items-center gap-3 min-w-0">
+          <Link href="/events" className="text-text-secondary hover:text-text-primary transition-colors p-1">
             <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
               <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M15 19l-7-7 7-7" />
             </svg>
-          </a>
-          <div>
-            <h1 className="font-bold font-[var(--font-display)] text-sm sm:text-base">VENU Cinema — Bhubaneswar</h1>
-            <p className="text-xs text-text-tertiary">AR Rahman Live · Dec 15, 2026 · 7:00 PM</p>
+          </Link>
+          <div className="min-w-0">
+            <h1 className="font-bold font-[var(--font-display)] text-sm sm:text-base truncate">
+              VENU Cinema — Bhubaneswar
+            </h1>
+            <p className="text-xs text-text-tertiary truncate">
+              AR Rahman Live · {seats.filter((s) => s.status === "AVAILABLE").length} seats available
+            </p>
           </div>
         </div>
+
+        {/* Section Quick-Jump Camera Bar */}
+        <div className="hidden md:flex items-center gap-1.5 bg-bg-primary/60 p-1 rounded-xl border border-border-subtle">
+          {[
+            { key: "OVERVIEW", label: "Full Venue" },
+            { key: "PLATINUM", label: "Platinum" },
+            { key: "GOLD", label: "Gold" },
+            { key: "SILVER", label: "Silver" },
+            { key: "GENERAL", label: "General" },
+          ].map((item) => (
+            <button
+              key={item.key}
+              onClick={() => handlePresetClick(item.key)}
+              className={`px-3 py-1 rounded-lg text-xs font-medium transition-colors ${
+                cameraMode === "OVERVIEW" && activePreset === item.key
+                  ? "bg-accent-coral text-white"
+                  : "text-text-secondary hover:text-text-primary hover:bg-white/5"
+              }`}
+            >
+              {item.label}
+            </button>
+          ))}
+        </div>
+
         {cameraMode === "POV" && (
           <Button size="sm" variant="outline" onClick={handleBackToOverview}>
             ← Back to Overview
@@ -333,28 +520,29 @@ export default function VenuePage() {
         )}
       </div>
 
-      <div className="flex-1 flex relative">
+      <div className="flex-1 flex relative min-h-0">
         {/* 3D Canvas */}
         <div className="flex-1 relative">
-          <Canvas shadows>
+          <Canvas shadows dpr={[1, 2]}>
             <PerspectiveCamera
               makeDefault
-              position={cameraMode === "OVERVIEW" ? [0, 15, 14] : [povPosition.x, povPosition.y, povPosition.z]}
-              fov={cameraMode === "POV" ? 70 : 60}
+              position={[0, 15, 14]}
+              fov={cameraMode === "POV" ? 72 : 60}
             />
 
             <CameraController
               mode={cameraMode}
               targetPosition={cameraMode === "POV" ? povPosition : overviewPos}
               targetLookAt={cameraMode === "POV" ? povTarget : overviewTarget}
+              transitionKey={transitionKey}
             />
 
             {/* Lighting */}
-            <ambientLight intensity={0.3} />
-            <directionalLight position={[5, 10, 5]} intensity={0.5} />
-            <pointLight position={[0, 6, -8]} intensity={0.8} color="#6B8CFF" distance={20} />
-            <pointLight position={[-5, 4, 0]} intensity={0.3} color="#FF6542" distance={15} />
-            <pointLight position={[5, 4, 0]} intensity={0.3} color="#A855F7" distance={15} />
+            <ambientLight intensity={0.35} />
+            <directionalLight position={[5, 10, 5]} intensity={0.55} />
+            <pointLight position={[0, 6, -8]} intensity={0.9} color="#6B8CFF" distance={22} />
+            <pointLight position={[-5, 4, 0]} intensity={0.35} color="#FF6542" distance={16} />
+            <pointLight position={[5, 4, 0]} intensity={0.35} color="#A855F7" distance={16} />
 
             {/* Venue */}
             <VenueWalls />
@@ -363,35 +551,37 @@ export default function VenuePage() {
             {/* Seats */}
             <SeatInstances
               seats={seats}
-              selectedSeatId={selectedSeat?.id ?? null}
+              focusedSeatId={focusedSeat?.id ?? null}
+              selectedSeatIds={selectedSeatIds}
               hoveredSeatId={hoveredSeatId}
               onSeatClick={handleSeatClick}
               onSeatHover={setHoveredSeatId}
             />
 
             {/* Fog */}
-            <fog attach="fog" args={["#0B0C0F", 15, 35]} />
+            <fog attach="fog" args={["#0B0C0F", 16, 38]} />
           </Canvas>
 
           {/* Camera mode indicator */}
-          {cameraMode === "POV" && selectedSeat && (
-            <div className="absolute top-4 left-4 glass rounded-xl px-4 py-3">
-              <p className="text-xs text-accent-coral font-semibold">👁️ First-Person View</p>
+          {cameraMode === "POV" && focusedSeat && (
+            <div className="absolute top-4 left-4 glass-strong rounded-xl px-4 py-3 border border-accent-coral/30">
+              <p className="text-xs text-accent-coral font-semibold">👁️ First-Person Seat View</p>
               <p className="text-sm font-bold mt-1">
-                {selectedSeat.sectionName} · Row {selectedSeat.row} · Seat {selectedSeat.number}
+                {focusedSeat.sectionName} · Row {focusedSeat.row} · Seat {focusedSeat.number}
               </p>
-              <p className="text-xs text-text-tertiary mt-1">Drag to look around</p>
+              <p className="text-xs text-text-tertiary mt-1">Drag or swipe to look around the venue</p>
             </div>
           )}
 
           {/* Seat legend - bottom left */}
-          <div className="absolute bottom-4 left-4 glass rounded-xl p-4 space-y-2">
+          <div className="hidden sm:block absolute bottom-4 left-4 glass rounded-xl p-4 space-y-2">
             <p className="text-xs font-semibold text-text-secondary mb-2">SEAT CATEGORIES</p>
             {[
               { name: "Platinum", color: "#A855F7", price: "₹5,000" },
               { name: "Gold", color: "#D9AA43", price: "₹3,500" },
               { name: "Silver", color: "#6B8CFF", price: "₹2,000" },
               { name: "General", color: "#36B889", price: "₹800" },
+              { name: "Selected", color: "#FF6542", price: "Active" },
               { name: "Unavailable", color: "#555861", price: "—" },
             ].map((cat) => (
               <div key={cat.name} className="flex items-center gap-2 text-xs">
@@ -405,46 +595,56 @@ export default function VenuePage() {
 
         {/* Right panel — Seat info & selection */}
         <div className="w-80 border-l border-border-subtle bg-bg-surface overflow-y-auto hidden lg:block">
-          {/* Selected seat info */}
-          {selectedSeat ? (
+          {focusedSeat ? (
             <div className="p-6 border-b border-border-subtle">
               <div className="flex items-center justify-between mb-4">
-                <Badge variant={selectedSeat.status === "AVAILABLE" ? "success" : "warning"}>
-                  {selectedSeat.status}
+                <Badge variant={focusedSeat.status === "AVAILABLE" ? "success" : "warning"}>
+                  {focusedSeat.status}
                 </Badge>
-                <span className="text-xs text-text-tertiary">{selectedSeat.id}</span>
+                <span className="text-xs text-text-tertiary font-mono">{focusedSeat.id}</span>
               </div>
 
               <h3 className="text-xl font-bold font-[var(--font-display)]">
-                {selectedSeat.sectionName}
+                {focusedSeat.sectionName}
               </h3>
               <p className="text-text-secondary mt-1">
-                Row {selectedSeat.row} · Seat {selectedSeat.number}
+                Row {focusedSeat.row} · Seat {focusedSeat.number}
               </p>
+              {focusedSeat.isAccessible && (
+                <p className="text-xs text-accent-blue mt-1.5">♿ Wheelchair accessible seating</p>
+              )}
 
               <div className="mt-4 p-4 bg-bg-primary rounded-xl">
                 <div className="flex items-center justify-between">
                   <span className="text-sm text-text-secondary">Ticket Price</span>
                   <span className="text-xl font-bold text-accent-coral">
-                    ₹{selectedSeat.price.toLocaleString("en-IN")}
+                    ₹{focusedSeat.price.toLocaleString("en-IN")}
                   </span>
                 </div>
               </div>
 
               <div className="mt-4 space-y-2">
-                <Button fullWidth variant="secondary" onClick={handleViewFromSeat}>
-                  👁️ View from this seat
+                <Button
+                  fullWidth
+                  variant="secondary"
+                  onClick={cameraMode === "POV" ? handleBackToOverview : handleViewFromSeat}
+                >
+                  {cameraMode === "POV" ? "🏟️ Return to Overview" : "👁️ View from this seat"}
                 </Button>
-                <Button fullWidth onClick={handleAddSeat}>
-                  + Add to selection
+                <Button
+                  fullWidth
+                  variant={isFocusedSelected ? "outline" : "primary"}
+                  onClick={() => handleToggleSeat(focusedSeat)}
+                >
+                  {isFocusedSelected ? "✓ Remove from selection" : "+ Select this seat"}
                 </Button>
               </div>
             </div>
           ) : (
-            <div className="p-6 text-center text-text-tertiary">
+            <div className="p-6 text-center text-text-tertiary border-b border-border-subtle">
               <div className="text-4xl mb-3">💺</div>
-              <p className="font-medium">Select a seat</p>
-              <p className="text-sm mt-1">Click on any available seat to view details</p>
+              <p className="font-medium text-text-primary">Select any seat in 3D</p>
+              <p className="text-sm mt-1">Click an available seat to preview its first-person stage view.</p>
             </div>
           )}
 
@@ -452,7 +652,7 @@ export default function VenuePage() {
           {selectedSeats.length > 0 && (
             <div className="p-6">
               <h4 className="text-sm font-semibold text-text-secondary mb-3">
-                SELECTED ({selectedSeats.length})
+                SELECTED ({selectedSeats.length}/10)
               </h4>
               <div className="space-y-2">
                 {selectedSeats.map((seat) => (
@@ -460,17 +660,21 @@ export default function VenuePage() {
                     key={seat.id}
                     className="flex items-center justify-between p-3 bg-bg-primary rounded-xl"
                   >
-                    <div>
+                    <button
+                      onClick={() => setFocusedSeat(seat)}
+                      className="text-left hover:text-accent-coral transition-colors"
+                    >
                       <p className="text-sm font-medium">
                         {seat.sectionName} · {seat.row}{seat.number}
                       </p>
                       <p className="text-xs text-text-tertiary">
                         ₹{seat.price.toLocaleString("en-IN")}
                       </p>
-                    </div>
+                    </button>
                     <button
                       onClick={() => handleRemoveSeat(seat.id)}
-                      className="text-text-tertiary hover:text-error transition-colors"
+                      aria-label={`Remove seat ${seat.row}${seat.number}`}
+                      className="text-text-tertiary hover:text-error transition-colors p-1"
                     >
                       <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                         <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" />
@@ -489,11 +693,11 @@ export default function VenuePage() {
                   </span>
                 </div>
                 <p className="text-xs text-text-tertiary mt-1">
-                  {selectedSeats.length} seat{selectedSeats.length > 1 ? "s" : ""} · Excl. fees & taxes
+                  {selectedSeats.length} seat{selectedSeats.length > 1 ? "s" : ""} · Excl. fees &amp; taxes
                 </p>
               </div>
 
-              <Button fullWidth size="lg" className="mt-4">
+              <Button fullWidth size="lg" className="mt-4" onClick={handleProceedToCheckout}>
                 Proceed to Checkout →
               </Button>
             </div>
@@ -501,21 +705,54 @@ export default function VenuePage() {
         </div>
       </div>
 
-      {/* Mobile bottom sheet — selected seat */}
-      {selectedSeat && (
-        <div className="lg:hidden glass-strong border-t border-border-subtle p-4">
-          <div className="flex items-center justify-between">
-            <div>
-              <p className="font-bold">{selectedSeat.sectionName} · Row {selectedSeat.row} · Seat {selectedSeat.number}</p>
-              <p className="text-accent-coral font-bold">₹{selectedSeat.price.toLocaleString("en-IN")}</p>
+      {/* Mobile bottom sheet */}
+      {(focusedSeat || selectedSeats.length > 0) && (
+        <div className="lg:hidden glass-strong border-t border-border-subtle p-4 space-y-3">
+          {focusedSeat && (
+            <div className="flex items-center justify-between gap-2">
+              <div>
+                <p className="font-bold text-sm">
+                  {focusedSeat.sectionName} · Row {focusedSeat.row} · Seat {focusedSeat.number}
+                </p>
+                <p className="text-accent-coral font-bold text-sm">
+                  ₹{focusedSeat.price.toLocaleString("en-IN")}
+                </p>
+              </div>
+              <div className="flex gap-2">
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  onClick={cameraMode === "POV" ? handleBackToOverview : handleViewFromSeat}
+                >
+                  {cameraMode === "POV" ? "Overview" : "👁️ View"}
+                </Button>
+                <Button size="sm" onClick={() => handleToggleSeat(focusedSeat)}>
+                  {isFocusedSelected ? "Remove" : "+ Add"}
+                </Button>
+              </div>
             </div>
-            <div className="flex gap-2">
-              <Button size="sm" variant="secondary" onClick={handleViewFromSeat}>👁️</Button>
-              <Button size="sm" onClick={handleAddSeat}>+ Add</Button>
-            </div>
-          </div>
+          )}
+          {selectedSeats.length > 0 && (
+            <Button fullWidth size="sm" onClick={handleProceedToCheckout}>
+              Checkout ({selectedSeats.length} · ₹{totalPrice.toLocaleString("en-IN")}) →
+            </Button>
+          )}
         </div>
       )}
     </main>
+  );
+}
+
+export default function VenuePage() {
+  return (
+    <Suspense
+      fallback={
+        <div className="h-screen bg-bg-primary flex items-center justify-center text-text-secondary">
+          Loading 3D venue...
+        </div>
+      }
+    >
+      <VenueViewerContent />
+    </Suspense>
   );
 }
