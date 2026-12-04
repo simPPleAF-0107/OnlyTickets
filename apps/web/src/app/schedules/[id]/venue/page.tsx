@@ -3,16 +3,21 @@
 import { Suspense, useState, useRef, useMemo, useCallback, useEffect } from "react";
 import { useParams, useRouter } from "next/navigation";
 import Link from "next/link";
+import toast from "react-hot-toast";
 import { Canvas, useFrame, useThree } from "@react-three/fiber";
 import { OrbitControls, Html, PerspectiveCamera } from "@react-three/drei";
 import * as THREE from "three";
 import Badge from "@/components/ui/Badge";
 import Button from "@/components/ui/Button";
+import { useSeatMap } from "@/hooks/useApi";
+import { useAuthStore } from "@/stores/authStore";
+import { useBookingStore } from "@/stores/bookingStore";
 import { useVenueStore } from "@/stores/venueStore";
+import { ApiError, getAccessToken } from "@/lib/api";
 import type { Seat, SeatCategory } from "@/types";
 
 // ═══════════════════════════════════════════════════════════════════
-// TYPES
+// TYPES & CAMERA PRESETS
 // ═══════════════════════════════════════════════════════════════════
 
 interface SeatData {
@@ -24,9 +29,11 @@ interface SeatData {
   number: string;
   position: [number, number, number];
   rotation: [number, number, number];
+  eyeHeight: number;
+  viewTarget: [number, number, number];
   color: string;
   price: number;
-  status: "AVAILABLE" | "SOLD" | "HELD";
+  status: "AVAILABLE" | "SOLD" | "HELD" | "BLOCKED";
   categoryName: string;
   isAccessible: boolean;
 }
@@ -47,27 +54,11 @@ const SECTION_PRESETS: Record<string, CameraPreset> = {
 };
 
 // ═══════════════════════════════════════════════════════════════════
-// DETERMINISTIC PSEUDO-RANDOM (avoids Next.js prerender Math.random error)
+// DETERMINISTIC FALLBACK LAYOUT (used only when API is unreachable)
 // ═══════════════════════════════════════════════════════════════════
 
-function mulberry32(seed: number) {
-  let state = seed;
-  return function () {
-    state = (state + 0x6d2b79f5) | 0;
-    let t = Math.imul(state ^ (state >>> 15), 1 | state);
-    t ^= t + Math.imul(t ^ (t >>> 7), 61 | t);
-    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
-  };
-}
-
-// ═══════════════════════════════════════════════════════════════════
-// SEAT GENERATION — Procedural venue (~196 seats across 4 price tiers)
-// ═══════════════════════════════════════════════════════════════════
-
-function generateSeats(): SeatData[] {
+function generateFallbackSeats(): SeatData[] {
   const seats: SeatData[] = [];
-  const rng = mulberry32(42);
-
   const sections: Array<{
     code: string;
     name: string;
@@ -95,8 +86,6 @@ function generateSeats(): SeatData[] {
 
       for (let i = 0; i < numSeats; i++) {
         const x = startX + i * spacing;
-        const rand = rng();
-        const status: SeatData["status"] = rand < 0.15 ? "SOLD" : rand < 0.2 ? "HELD" : "AVAILABLE";
         const yaw = -Math.atan2(x, Math.max(1, z - -9)) * 0.35;
 
         seats.push({
@@ -108,9 +97,11 @@ function generateSeats(): SeatData[] {
           number: String(i + 1),
           position: [x, y, z],
           rotation: [0, yaw, 0],
+          eyeHeight: 1.2,
+          viewTarget: [0, 2.5, -9],
           color: section.color,
           price: section.price,
-          status,
+          status: "AVAILABLE",
           categoryName: section.name,
           isAccessible: i === 0 && (row === "L" || row === "M"),
         });
@@ -121,6 +112,14 @@ function generateSeats(): SeatData[] {
   return seats;
 }
 
+function toSeatCategory(name: string): SeatCategory {
+  const lower = name.toLowerCase();
+  if (lower.includes("platinum")) return "platinum";
+  if (lower.includes("gold")) return "gold";
+  if (lower.includes("silver")) return "silver";
+  return "general";
+}
+
 // ═══════════════════════════════════════════════════════════════════
 // 3D COMPONENTS
 // ═══════════════════════════════════════════════════════════════════
@@ -128,32 +127,22 @@ function generateSeats(): SeatData[] {
 function Stage() {
   return (
     <group position={[0, 0.5, -9]}>
-      {/* Screen / Stage Backing */}
       <mesh position={[0, 2.5, 0]}>
         <boxGeometry args={[12, 5, 0.12]} />
         <meshStandardMaterial color="#181b28" emissive="#101324" emissiveIntensity={0.4} />
       </mesh>
-      {/* Ambient Stage Projection */}
       <mesh position={[0, 2.5, 0.08]}>
         <planeGeometry args={[11.4, 4.4]} />
-        <meshStandardMaterial
-          color="#16213e"
-          emissive="#2b458f"
-          emissiveIntensity={0.9}
-          roughness={0.4}
-        />
+        <meshStandardMaterial color="#16213e" emissive="#2b458f" emissiveIntensity={0.9} roughness={0.4} />
       </mesh>
-      {/* Illuminated Stage Apron */}
       <mesh position={[0, -0.4, 0.8]} rotation={[-Math.PI / 2, 0, 0]}>
         <planeGeometry args={[14, 3.2]} />
         <meshStandardMaterial color="#1B1E25" roughness={0.6} />
       </mesh>
-      {/* Accent light bar */}
       <mesh position={[0, -0.38, 2.38]}>
         <boxGeometry args={[13.6, 0.06, 0.08]} />
         <meshStandardMaterial color="#FF6542" emissive="#FF6542" emissiveIntensity={1.5} />
       </mesh>
-      {/* Stage label */}
       <Html position={[0, 2.5, 0.2]} center>
         <div className="text-white/40 text-xs font-bold tracking-[0.35em] select-none pointer-events-none">
           STAGE / SCREEN
@@ -166,12 +155,10 @@ function Stage() {
 function VenueWalls() {
   return (
     <group>
-      {/* Floor */}
       <mesh position={[0, -0.6, 0]} rotation={[-Math.PI / 2, 0, 0]}>
         <planeGeometry args={[22, 26]} />
         <meshStandardMaterial color="#0d0e12" roughness={0.9} />
       </mesh>
-      {/* Stepped tier risers */}
       <mesh position={[0, -0.1, -1.5]}>
         <boxGeometry args={[13, 0.5, 4.4]} />
         <meshStandardMaterial color="#13151c" />
@@ -184,22 +171,18 @@ function VenueWalls() {
         <boxGeometry args={[13, 0.7, 3.5]} />
         <meshStandardMaterial color="#161923" />
       </mesh>
-      {/* Ceiling */}
       <mesh position={[0, 8.5, 0]} rotation={[Math.PI / 2, 0, 0]}>
         <planeGeometry args={[22, 26]} />
         <meshStandardMaterial color="#0a0b0e" />
       </mesh>
-      {/* Left wall */}
       <mesh position={[-10.5, 3.8, 0]} rotation={[0, Math.PI / 2, 0]}>
         <planeGeometry args={[26, 9.2]} />
         <meshStandardMaterial color="#111318" />
       </mesh>
-      {/* Right wall */}
       <mesh position={[10.5, 3.8, 0]} rotation={[0, -Math.PI / 2, 0]}>
         <planeGeometry args={[26, 9.2]} />
         <meshStandardMaterial color="#111318" />
       </mesh>
-      {/* Back wall */}
       <mesh position={[0, 3.8, 10.5]} rotation={[0, Math.PI, 0]}>
         <planeGeometry args={[22, 9.2]} />
         <meshStandardMaterial color="#111318" />
@@ -241,7 +224,7 @@ function SeatInstances({
       mesh.setMatrixAt(i, tempObject.matrix);
 
       let color = seat.color;
-      if (seat.status === "SOLD") color = "#555861";
+      if (seat.status === "SOLD" || seat.status === "BLOCKED") color = "#555861";
       else if (seat.status === "HELD") color = "#E7B451";
       if (selectedSeatIds.has(seat.id)) color = "#FF6542";
       if (seat.id === focusedSeatId) color = "#FF7D5E";
@@ -266,7 +249,7 @@ function SeatInstances({
     <>
       <instancedMesh
         ref={meshRef}
-        args={[undefined, undefined, seats.length]}
+        args={[undefined, undefined, Math.max(1, seats.length)]}
         onPointerMove={(e) => {
           e.stopPropagation();
           const idx = e.instanceId;
@@ -285,8 +268,12 @@ function SeatInstances({
         onClick={(e) => {
           e.stopPropagation();
           const idx = e.instanceId;
-          if (idx !== undefined && seats[idx]?.status === "AVAILABLE") {
-            onSeatClick(seats[idx]);
+          if (idx !== undefined && seats[idx]) {
+            if (seats[idx].status === "AVAILABLE") {
+              onSeatClick(seats[idx]);
+            } else {
+              toast.error(`Seat ${seats[idx].row}${seats[idx].number} is ${seats[idx].status.toLowerCase()}`);
+            }
           }
         }}
       >
@@ -374,9 +361,47 @@ function CameraController({
 function VenueViewerContent() {
   const params = useParams();
   const router = useRouter();
-  const scheduleId = (params?.id as string) || "demo";
+  const routeScheduleId = (params?.id as string) || "demo";
 
-  const seats = useMemo(() => generateSeats(), []);
+  const { data: liveSeatMap, refetch: refetchSeatMap, isError: seatMapError } = useSeatMap(routeScheduleId);
+  const { isAuthenticated, isPhoneVerified } = useAuthStore();
+  const createHold = useBookingStore((s) => s.createHold);
+  const isCreatingHold = useBookingStore((s) => s.isProcessing);
+  const venueStore = useVenueStore();
+
+  const isLiveFromApi = Boolean(liveSeatMap && liveSeatMap.seats.length > 0);
+  const resolvedScheduleId = liveSeatMap?.schedule_id ?? routeScheduleId;
+
+  const seats: SeatData[] = useMemo(() => {
+    if (liveSeatMap && liveSeatMap.seats.length > 0) {
+      return liveSeatMap.seats.map((s) => {
+        const catName = s.category_name || s.section_name || "General";
+        const x = s.position.x;
+        const z = s.position.z;
+        const target = s.view_target ?? { x: 0, y: 2.5, z: -9 };
+        const yaw = s.rotation?.y || -Math.atan2(x, Math.max(1, z - target.z)) * 0.35;
+        return {
+          id: s.id,
+          section: s.section_code || catName.toUpperCase(),
+          sectionName: catName,
+          seatCategory: toSeatCategory(catName),
+          row: s.row,
+          number: s.number,
+          position: [s.position.x, s.position.y, s.position.z],
+          rotation: [s.rotation?.x || 0, yaw, s.rotation?.z || 0],
+          eyeHeight: s.eye_height || 1.2,
+          viewTarget: [target.x, target.y, target.z],
+          color: s.category_color || "#6B8CFF",
+          price: Math.round(s.price_minor / 100),
+          status: s.status,
+          categoryName: catName,
+          isAccessible: s.is_accessible,
+        };
+      });
+    }
+    return generateFallbackSeats();
+  }, [liveSeatMap]);
+
   const [focusedSeat, setFocusedSeat] = useState<SeatData | null>(null);
   const [hoveredSeatId, setHoveredSeatId] = useState<string | null>(null);
   const [cameraMode, setCameraMode] = useState<CameraMode>("OVERVIEW");
@@ -384,25 +409,20 @@ function VenueViewerContent() {
   const [activePreset, setActivePreset] = useState<string>("OVERVIEW");
   const [transitionKey, setTransitionKey] = useState(0);
 
-  const venueStore = useVenueStore();
-
   const presetPose = SECTION_PRESETS[activePreset] ?? SECTION_PRESETS.OVERVIEW;
-  const overviewPos = useMemo(
-    () => new THREE.Vector3(...presetPose.position),
-    [presetPose],
-  );
-  const overviewTarget = useMemo(
-    () => new THREE.Vector3(...presetPose.target),
-    [presetPose],
-  );
+  const overviewPos = useMemo(() => new THREE.Vector3(...presetPose.position), [presetPose]);
+  const overviewTarget = useMemo(() => new THREE.Vector3(...presetPose.target), [presetPose]);
 
   const povPosition = useMemo(() => {
     if (!focusedSeat) return overviewPos;
     const [x, y, z] = focusedSeat.position;
-    return new THREE.Vector3(x, y + 1.2, z);
+    return new THREE.Vector3(x, y + focusedSeat.eyeHeight, z);
   }, [focusedSeat, overviewPos]);
 
-  const povTarget = useMemo(() => new THREE.Vector3(0, 2.5, -9), []);
+  const povTarget = useMemo(() => {
+    if (!focusedSeat) return new THREE.Vector3(0, 2.5, -9);
+    return new THREE.Vector3(...focusedSeat.viewTarget);
+  }, [focusedSeat]);
 
   const selectedSeatIds = useMemo(
     () => new Set(selectedSeats.map((s) => s.id)),
@@ -442,33 +462,86 @@ function VenueViewerContent() {
     setSelectedSeats((prev) => prev.filter((s) => s.id !== seatId));
   };
 
-  const handleProceedToCheckout = () => {
+  const handleProceedToCheckout = async () => {
     if (selectedSeats.length === 0) return;
-    venueStore.clearSeats();
-    selectedSeats.forEach((s) => {
-      const storeSeat: Seat = {
-        id: s.id,
-        sectionId: s.section,
-        row: Number(s.row.charCodeAt(0) - 64),
-        number: Number(s.number),
-        category: s.seatCategory,
-        status: "selected",
-        price: s.price,
-        position: { x: s.position[0], y: s.position[1], z: s.position[2] },
-      };
-      venueStore.addSeat(storeSeat);
-    });
-    if (typeof window !== "undefined") {
-      sessionStorage.setItem(
-        "venu_pending_checkout",
-        JSON.stringify({ scheduleId, seats: selectedSeats }),
-      );
+
+    if (!isLiveFromApi) {
+      toast.error("Live booking backend is unavailable. Start FastAPI server to reserve seats.");
+      return;
     }
-    router.push(`/checkout/${scheduleId}`);
+
+    const hasToken = typeof window !== "undefined" && Boolean(getAccessToken()) && isAuthenticated;
+    if (!hasToken) {
+      if (typeof window !== "undefined") {
+        sessionStorage.setItem("venu_return_to", `/schedules/${resolvedScheduleId}/venue`);
+      }
+      toast("Sign in to reserve your seats", { icon: "🔒" });
+      router.push("/auth/login");
+      return;
+    }
+
+    if (!isPhoneVerified) {
+      if (typeof window !== "undefined") {
+        sessionStorage.setItem("venu_return_to", `/schedules/${resolvedScheduleId}/venue`);
+      }
+      toast("Verify your mobile number before booking tickets", { icon: "📱" });
+      router.push("/auth/verify-phone");
+      return;
+    }
+
+    try {
+      const bookingId = await createHold(
+        resolvedScheduleId,
+        selectedSeats.map((s) => s.id),
+      );
+      venueStore.clearSeats();
+      selectedSeats.forEach((s) => {
+        const storeSeat: Seat = {
+          id: s.id,
+          sectionId: s.section,
+          row: Number(s.row.charCodeAt(0) - 64),
+          number: Number(s.number),
+          category: s.seatCategory,
+          status: "selected",
+          price: s.price,
+          position: { x: s.position[0], y: s.position[1], z: s.position[2] },
+        };
+        venueStore.addSeat(storeSeat);
+      });
+      toast.success("Seats held for 10 minutes!");
+      router.push(`/checkout/${bookingId}`);
+    } catch (err) {
+      if (err instanceof ApiError) {
+        toast.error(err.message);
+        if (err.status === 409) {
+          await refetchSeatMap();
+          setSelectedSeats([]);
+          setFocusedSeat(null);
+        }
+      } else {
+        toast.error("Failed to create seat hold. Please retry.");
+      }
+    }
   };
 
   const totalPrice = selectedSeats.reduce((sum, s) => sum + s.price, 0);
   const isFocusedSelected = focusedSeat ? selectedSeatIds.has(focusedSeat.id) : false;
+
+  const legendSections = useMemo(() => {
+    if (liveSeatMap && liveSeatMap.sections.length > 0) {
+      return liveSeatMap.sections.map((sec) => ({
+        name: sec.name,
+        color: sec.color,
+        price: `₹${Math.round(sec.starting_price_minor / 100).toLocaleString("en-IN")}`,
+      }));
+    }
+    return [
+      { name: "Platinum", color: "#A855F7", price: "₹5,000" },
+      { name: "Gold", color: "#D9AA43", price: "₹3,500" },
+      { name: "Silver", color: "#6B8CFF", price: "₹2,000" },
+      { name: "General", color: "#36B889", price: "₹800" },
+    ];
+  }, [liveSeatMap]);
 
   return (
     <main className="h-screen flex flex-col bg-bg-primary overflow-hidden">
@@ -481,11 +554,22 @@ function VenueViewerContent() {
             </svg>
           </Link>
           <div className="min-w-0">
-            <h1 className="font-bold font-[var(--font-display)] text-sm sm:text-base truncate">
-              VENU Cinema — Bhubaneswar
-            </h1>
+            <div className="flex items-center gap-2">
+              <h1 className="font-bold font-[var(--font-display)] text-sm sm:text-base truncate">
+                {liveSeatMap?.venue_name || "VENU Cinema — Bhubaneswar"}
+              </h1>
+              <span
+                className={`text-[10px] px-2 py-0.5 rounded-full font-semibold ${
+                  isLiveFromApi
+                    ? "bg-success/15 text-success"
+                    : "bg-warning/15 text-warning"
+                }`}
+              >
+                {isLiveFromApi ? "Live DB" : seatMapError ? "Offline Preview" : "Loading..."}
+              </span>
+            </div>
             <p className="text-xs text-text-tertiary truncate">
-              AR Rahman Live · {seats.filter((s) => s.status === "AVAILABLE").length} seats available
+              {liveSeatMap?.event_title || "Featured Event"} · {seats.filter((s) => s.status === "AVAILABLE").length} seats available
             </p>
           </div>
         </div>
@@ -537,18 +621,15 @@ function VenueViewerContent() {
               transitionKey={transitionKey}
             />
 
-            {/* Lighting */}
             <ambientLight intensity={0.35} />
             <directionalLight position={[5, 10, 5]} intensity={0.55} />
             <pointLight position={[0, 6, -8]} intensity={0.9} color="#6B8CFF" distance={22} />
             <pointLight position={[-5, 4, 0]} intensity={0.35} color="#FF6542" distance={16} />
             <pointLight position={[5, 4, 0]} intensity={0.35} color="#A855F7" distance={16} />
 
-            {/* Venue */}
             <VenueWalls />
             <Stage />
 
-            {/* Seats */}
             <SeatInstances
               seats={seats}
               focusedSeatId={focusedSeat?.id ?? null}
@@ -558,11 +639,9 @@ function VenueViewerContent() {
               onSeatHover={setHoveredSeatId}
             />
 
-            {/* Fog */}
             <fog attach="fog" args={["#0B0C0F", 16, 38]} />
           </Canvas>
 
-          {/* Camera mode indicator */}
           {cameraMode === "POV" && focusedSeat && (
             <div className="absolute top-4 left-4 glass-strong rounded-xl px-4 py-3 border border-accent-coral/30">
               <p className="text-xs text-accent-coral font-semibold">👁️ First-Person Seat View</p>
@@ -573,27 +652,31 @@ function VenueViewerContent() {
             </div>
           )}
 
-          {/* Seat legend - bottom left */}
           <div className="hidden sm:block absolute bottom-4 left-4 glass rounded-xl p-4 space-y-2">
             <p className="text-xs font-semibold text-text-secondary mb-2">SEAT CATEGORIES</p>
-            {[
-              { name: "Platinum", color: "#A855F7", price: "₹5,000" },
-              { name: "Gold", color: "#D9AA43", price: "₹3,500" },
-              { name: "Silver", color: "#6B8CFF", price: "₹2,000" },
-              { name: "General", color: "#36B889", price: "₹800" },
-              { name: "Selected", color: "#FF6542", price: "Active" },
-              { name: "Unavailable", color: "#555861", price: "—" },
-            ].map((cat) => (
+            {legendSections.map((cat) => (
               <div key={cat.name} className="flex items-center gap-2 text-xs">
                 <div className="w-3 h-3 rounded-sm" style={{ backgroundColor: cat.color }} />
                 <span className="text-text-secondary flex-1">{cat.name}</span>
                 <span className="text-text-tertiary">{cat.price}</span>
               </div>
             ))}
+            <div className="flex items-center gap-2 text-xs pt-1 border-t border-border-subtle">
+              <div className="w-3 h-3 rounded-sm bg-[#FF6542]" />
+              <span className="text-text-secondary flex-1">Selected</span>
+            </div>
+            <div className="flex items-center gap-2 text-xs">
+              <div className="w-3 h-3 rounded-sm bg-[#E7B451]" />
+              <span className="text-text-secondary flex-1">Held</span>
+            </div>
+            <div className="flex items-center gap-2 text-xs">
+              <div className="w-3 h-3 rounded-sm bg-[#555861]" />
+              <span className="text-text-secondary flex-1">Sold</span>
+            </div>
           </div>
         </div>
 
-        {/* Right panel — Seat info & selection */}
+        {/* Right panel */}
         <div className="w-80 border-l border-border-subtle bg-bg-surface overflow-y-auto hidden lg:block">
           {focusedSeat ? (
             <div className="p-6 border-b border-border-subtle">
@@ -601,7 +684,9 @@ function VenueViewerContent() {
                 <Badge variant={focusedSeat.status === "AVAILABLE" ? "success" : "warning"}>
                   {focusedSeat.status}
                 </Badge>
-                <span className="text-xs text-text-tertiary font-mono">{focusedSeat.id}</span>
+                <span className="text-xs text-text-tertiary font-mono">
+                  {focusedSeat.section}-{focusedSeat.row}{focusedSeat.number}
+                </span>
               </div>
 
               <h3 className="text-xl font-bold font-[var(--font-display)]">
@@ -648,7 +733,6 @@ function VenueViewerContent() {
             </div>
           )}
 
-          {/* Selected seats list */}
           {selectedSeats.length > 0 && (
             <div className="p-6">
               <h4 className="text-sm font-semibold text-text-secondary mb-3">
@@ -684,7 +768,6 @@ function VenueViewerContent() {
                 ))}
               </div>
 
-              {/* Total */}
               <div className="mt-4 p-4 bg-accent-coral/10 border border-accent-coral/20 rounded-xl">
                 <div className="flex items-center justify-between">
                   <span className="text-sm text-text-secondary">Total</span>
@@ -697,7 +780,13 @@ function VenueViewerContent() {
                 </p>
               </div>
 
-              <Button fullWidth size="lg" className="mt-4" onClick={handleProceedToCheckout}>
+              <Button
+                fullWidth
+                size="lg"
+                className="mt-4"
+                loading={isCreatingHold}
+                onClick={handleProceedToCheckout}
+              >
                 Proceed to Checkout →
               </Button>
             </div>
@@ -733,7 +822,12 @@ function VenueViewerContent() {
             </div>
           )}
           {selectedSeats.length > 0 && (
-            <Button fullWidth size="sm" onClick={handleProceedToCheckout}>
+            <Button
+              fullWidth
+              size="sm"
+              loading={isCreatingHold}
+              onClick={handleProceedToCheckout}
+            >
               Checkout ({selectedSeats.length} · ₹{totalPrice.toLocaleString("en-IN")}) →
             </Button>
           )}

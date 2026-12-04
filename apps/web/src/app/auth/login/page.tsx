@@ -26,8 +26,15 @@ export default function LoginPage() {
     setLoading(true);
     try {
       await login(form.email.trim(), form.password);
-      toast.success("Welcome back to VENU!");
-      router.push("/onboarding/location");
+      toast.success("Welcome back!");
+      const returnTo =
+        typeof window !== "undefined" ? sessionStorage.getItem("venu_return_to") : null;
+      if (returnTo) {
+        sessionStorage.removeItem("venu_return_to");
+        router.push(returnTo);
+      } else {
+        router.push("/onboarding/location");
+      }
     } catch (err) {
       if (err instanceof ApiError) {
         setError(err.message);

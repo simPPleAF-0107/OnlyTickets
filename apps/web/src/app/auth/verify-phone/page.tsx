@@ -92,7 +92,14 @@ export default function VerifyPhonePage() {
         );
       }
       toast.success("Mobile number verified!");
-      router.push("/onboarding/location");
+      const returnTo =
+        typeof window !== "undefined" ? sessionStorage.getItem("venu_return_to") : null;
+      if (returnTo) {
+        sessionStorage.removeItem("venu_return_to");
+        router.push(returnTo);
+      } else {
+        router.push("/onboarding/location");
+      }
     } catch (err) {
       if (err instanceof ApiError) {
         setError(err.message);

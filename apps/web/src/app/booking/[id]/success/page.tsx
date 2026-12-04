@@ -1,37 +1,14 @@
 "use client";
 
-import { Suspense, useEffect, useMemo, useState } from "react";
+import { Suspense, useMemo } from "react";
 import { useParams } from "next/navigation";
 import Link from "next/link";
 import Button from "@/components/ui/Button";
 import Badge from "@/components/ui/Badge";
+import Skeleton from "@/components/ui/Skeleton";
+import { useBookingDetail } from "@/hooks/useApi";
 
-interface ConfirmedBookingData {
-  reference: string;
-  event: string;
-  venue: string;
-  date: string;
-  time: string;
-  seats: Array<{ section?: string; sectionName?: string; row: string; number: string }>;
-  total: number;
-  paymentMethod?: string;
-}
-
-const DEFAULT_BOOKING: ConfirmedBookingData = {
-  reference: "VENU-A3K9X7",
-  event: "AR Rahman — Infinite Love Tour",
-  venue: "VENU Cinema — Bhubaneswar",
-  date: "December 15, 2026",
-  time: "7:00 PM IST",
-  seats: [
-    { sectionName: "Gold", row: "F", number: "7" },
-    { sectionName: "Gold", row: "F", number: "8" },
-  ],
-  total: 8496,
-  paymentMethod: "UPI",
-};
-
-/** Generate deterministic 11x11 QR-style visual matrix from booking reference. */
+/** Generate deterministic 11x11 QR-style visual matrix from ticket/booking hash. */
 function buildQrPattern(seedText: string): boolean[] {
   let hash = 2166136261;
   for (let i = 0; i < seedText.length; i++) {
@@ -58,27 +35,41 @@ function buildQrPattern(seedText: string): boolean[] {
 
 function BookingSuccessContent() {
   const params = useParams();
-  const routeRef = (params?.id as string) || DEFAULT_BOOKING.reference;
-  const [booking, setBooking] = useState<ConfirmedBookingData>({
-    ...DEFAULT_BOOKING,
-    reference: routeRef.toUpperCase(),
-  });
+  const bookingId = (params?.id as string) || "";
+  const { data: booking, isLoading } = useBookingDetail(bookingId);
 
-  useEffect(() => {
-    if (typeof window === "undefined") return;
-    const saved = sessionStorage.getItem("venu_last_booking");
-    if (!saved) return;
-    try {
-      const parsed = JSON.parse(saved);
-      if (parsed && parsed.reference) {
-        setBooking(parsed);
-      }
-    } catch {
-      // Ignore parse failure
-    }
-  }, []);
+  const primaryTicket = booking?.tickets?.[0];
+  const qrSeed = primaryTicket?.qr_data_hash || booking?.booking_reference || bookingId || "VENU";
+  const qrCells = useMemo(() => buildQrPattern(qrSeed), [qrSeed]);
 
-  const qrCells = useMemo(() => buildQrPattern(booking.reference), [booking.reference]);
+  if (isLoading) {
+    return (
+      <div className="min-h-screen bg-bg-primary flex items-center justify-center p-4">
+        <Skeleton className="w-full max-w-lg h-[520px] rounded-2xl" />
+      </div>
+    );
+  }
+
+  if (!booking) {
+    return (
+      <main className="min-h-screen bg-bg-primary flex items-center justify-center p-4">
+        <div className="max-w-md text-center">
+          <h1 className="text-2xl font-bold font-[var(--font-display)]">Ticket details require sign-in</h1>
+          <p className="text-sm text-text-secondary mt-2">
+            Sign in with your booking account to view confirmed tickets and QR codes.
+          </p>
+          <div className="mt-6 flex justify-center gap-3">
+            <Link href="/auth/login"><Button>Sign In</Button></Link>
+            <Link href="/home"><Button variant="outline">Home</Button></Link>
+          </div>
+        </div>
+      </main>
+    );
+  }
+
+  const seats = booking.seats ?? [];
+  const tickets = booking.tickets ?? [];
+  const totalInr = Math.round(booking.total_minor / 100);
 
   return (
     <main className="min-h-screen bg-bg-primary flex items-center justify-center p-4">
@@ -99,60 +90,67 @@ function BookingSuccessContent() {
         <h1 className="text-3xl font-extrabold font-[var(--font-display)]">Booking Confirmed!</h1>
         <p className="mt-2 text-text-secondary">Your digital tickets are ready for entry</p>
 
-        {/* Ticket card */}
         <div className="mt-8 bg-bg-surface border border-border-subtle rounded-2xl overflow-hidden text-left">
           <div className="p-5 bg-gradient-to-r from-accent-coral/10 to-accent-blue/10 border-b border-border-subtle">
             <div className="flex items-center justify-between">
               <div>
                 <p className="text-xs text-text-tertiary">Booking Reference</p>
                 <p className="text-xl font-bold font-[var(--font-display)] tracking-wider mt-0.5">
-                  {booking.reference}
+                  {booking.booking_reference}
                 </p>
               </div>
-              <Badge variant="success" size="md">Confirmed ✓</Badge>
+              <Badge variant="success" size="md">{booking.status}</Badge>
             </div>
           </div>
 
           <div className="p-5 space-y-3">
             <div>
               <p className="text-xs text-text-tertiary">Event</p>
-              <p className="font-bold">{booking.event}</p>
+              <p className="font-bold">{booking.event_title || "Confirmed Event"}</p>
             </div>
             <div className="grid grid-cols-2 gap-3">
               <div>
                 <p className="text-xs text-text-tertiary">Venue</p>
-                <p className="text-sm">{booking.venue}</p>
+                <p className="text-sm">{booking.venue_name || "VENU Cinema"}</p>
               </div>
               <div>
                 <p className="text-xs text-text-tertiary">Date &amp; Time</p>
-                <p className="text-sm">{booking.date}</p>
-                <p className="text-sm text-text-secondary">{booking.time}</p>
+                <p className="text-sm">
+                  {booking.schedule_starts_at
+                    ? new Date(booking.schedule_starts_at).toLocaleString("en-IN", {
+                        dateStyle: "medium",
+                        timeStyle: "short",
+                      })
+                    : "Scheduled"}
+                </p>
               </div>
             </div>
             <div>
-              <p className="text-xs text-text-tertiary mb-1.5">Seats ({booking.seats.length})</p>
-              <div className="flex flex-wrap gap-2">
-                {booking.seats.map((seat, i) => (
-                  <span
-                    key={i}
-                    className="px-3 py-1.5 bg-seat-gold/10 border border-seat-gold/20 rounded-lg text-sm font-medium"
+              <p className="text-xs text-text-tertiary mb-1.5">Seats &amp; Ticket Codes ({seats.length})</p>
+              <div className="space-y-1.5">
+                {seats.map((seat, i) => (
+                  <div
+                    key={seat.seat_id}
+                    className="flex items-center justify-between px-3 py-2 bg-seat-gold/10 border border-seat-gold/20 rounded-lg text-sm"
                   >
-                    {seat.sectionName || seat.section} · {seat.row}{seat.number}
-                  </span>
+                    <span className="font-medium">
+                      {seat.section} · {seat.row}{seat.number}
+                    </span>
+                    <span className="font-mono text-xs text-accent-coral">
+                      {tickets[i]?.ticket_code ?? booking.booking_reference}
+                    </span>
+                  </div>
                 ))}
               </div>
             </div>
             <div className="pt-3 border-t border-border-subtle flex justify-between">
-              <span className="text-text-secondary">
-                Amount Paid {booking.paymentMethod ? `(${booking.paymentMethod})` : ""}
-              </span>
+              <span className="text-text-secondary">Amount Paid</span>
               <span className="font-bold text-lg text-accent-coral">
-                ₹{booking.total.toLocaleString("en-IN")}
+                ₹{totalInr.toLocaleString("en-IN")}
               </span>
             </div>
           </div>
 
-          {/* Deterministic SVG QR Code */}
           <div className="p-5 border-t border-dashed border-border-default text-center">
             <div className="inline-flex items-center justify-center p-3 bg-white rounded-xl mb-3">
               <svg
@@ -160,7 +158,7 @@ function BookingSuccessContent() {
                 height="110"
                 viewBox="0 0 11 11"
                 shapeRendering="crispEdges"
-                aria-label={`QR ticket for ${booking.reference}`}
+                aria-label={`QR ticket for ${booking.booking_reference}`}
               >
                 <rect width="11" height="11" fill="#FFFFFF" />
                 {qrCells.map((filled, idx) =>
@@ -185,8 +183,8 @@ function BookingSuccessContent() {
           <Button fullWidth variant="outline" onClick={() => window.print()}>
             📥 Print / Save Ticket
           </Button>
-          <Link href="/home" className="w-full">
-            <Button fullWidth>Explore More Events →</Button>
+          <Link href="/account/bookings" className="w-full">
+            <Button fullWidth>My Bookings →</Button>
           </Link>
         </div>
       </div>
