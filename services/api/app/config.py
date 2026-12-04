@@ -3,10 +3,10 @@
 from __future__ import annotations
 
 from enum import Enum
-from typing import List
+from typing import Annotated, List
 
 from pydantic import field_validator
-from pydantic_settings import BaseSettings, SettingsConfigDict
+from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
 
 
 class Environment(str, Enum):
@@ -30,6 +30,7 @@ class Settings(BaseSettings):
     APP_VERSION: str = "1.0.0"
     ENVIRONMENT: Environment = Environment.DEVELOPMENT
     DEBUG: bool = False
+    ADMIN_API_KEY: str = ""
 
     # ── Server ───────────────────────────────────────────────────────
     HOST: str = "0.0.0.0"
@@ -58,13 +59,17 @@ class Settings(BaseSettings):
     OTP_SALT: str = "CHANGE-ME-OTP-SALT"
 
     # ── CORS ─────────────────────────────────────────────────────────
-    CORS_ORIGINS: List[str] = ["http://localhost:3000"]
+    CORS_ORIGINS: Annotated[List[str], NoDecode] = ["http://localhost:3000"]
 
     @field_validator("CORS_ORIGINS", mode="before")
     @classmethod
     def _parse_cors(cls, v: str | list) -> list:
         if isinstance(v, str):
-            return [origin.strip() for origin in v.split(",")]
+            stripped = v.strip()
+            if stripped.startswith("["):
+                import json
+                return json.loads(stripped)
+            return [origin.strip() for origin in stripped.split(",") if origin.strip()]
         return v
 
     # ── Payment – Razorpay ───────────────────────────────────────────
