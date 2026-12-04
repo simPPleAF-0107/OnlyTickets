@@ -17,7 +17,8 @@
     "build": "tsc",
     "dev": "tsc --watch",
     "clean": "rimraf dist",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "test": "node --test tests/geometry.test.mjs"
   },
   "devDependencies": {
     "rimraf": "^5.0.0",

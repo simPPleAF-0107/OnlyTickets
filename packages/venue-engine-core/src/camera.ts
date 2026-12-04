@@ -8,7 +8,14 @@ export interface Vec3 {
 
 export type CameraViewState =
   | 'OVERVIEW'
+  | 'TOP_VIEW'
+  | 'CENTRAL_STAGE'
   | 'SECTION_FOCUS'
+  | 'VIP_PIT'
+  | 'LOWER_BOWL'
+  | 'MIDDLE_BOWL'
+  | 'UPPER_BOWL'
+  | 'OPEN_AIR'
   | 'SEAT_SELECTED'
   | 'POV_TRANSITION'
   | 'POV_ACTIVE'
@@ -33,6 +40,17 @@ export const SECTION_FOCUS_POSES: Record<string, CameraPose> = {
   GENERAL: { position: { x: 0, y: 12.0, z: 13.5 }, target: { x: 0, y: 2.6, z: 6.5 }, fov: 58 },
 };
 
+export const STADIUM_CAMERA_PRESETS: Record<string, CameraPose> = {
+  OVERVIEW: { position: { x: 0, y: 28, z: 36 }, target: { x: 0, y: 2.5, z: 0 }, fov: 56 },
+  TOP_VIEW: { position: { x: 0, y: 54, z: 0.01 }, target: { x: 0, y: 0, z: 0 }, fov: 54 },
+  CENTRAL_STAGE: { position: { x: 8.5, y: 7.5, z: 9.5 }, target: { x: 0, y: 2.2, z: 0 }, fov: 55 },
+  VIP_PIT: { position: { x: 0, y: 5.2, z: 11.5 }, target: { x: 0, y: 2.0, z: 0 }, fov: 58 },
+  LOWER_BOWL: { position: { x: 14, y: 8.5, z: 16 }, target: { x: 0, y: 2.0, z: 0 }, fov: 56 },
+  MIDDLE_BOWL: { position: { x: 18, y: 13.5, z: 20 }, target: { x: 0, y: 2.5, z: 0 }, fov: 56 },
+  UPPER_BOWL: { position: { x: 22, y: 19.0, z: 24 }, target: { x: 0, y: 3.0, z: 0 }, fov: 58 },
+  OPEN_AIR: { position: { x: -24, y: 22, z: 26 }, target: { x: 0, y: 3.5, z: 0 }, fov: 58 },
+};
+
 /** Compute eye-level first-person POV pose for any seat transform. */
 export function computeSeatPovPose(
   seatPosition: Vec3,
@@ -48,6 +66,22 @@ export function computeSeatPovPose(
     },
     target: { ...viewTarget },
     fov,
+  };
+}
+
+/**
+ * Ensure POV camera coordinates stay cleanly above the stepped concrete floor
+ * and clear of stage/balustrade clipping planes.
+ */
+export function clampPovPose(pose: CameraPose, minFloorY = 0.85): CameraPose {
+  return {
+    position: {
+      x: pose.position.x,
+      y: Math.max(minFloorY, pose.position.y),
+      z: pose.position.z,
+    },
+    target: { ...pose.target },
+    fov: Math.min(85, Math.max(45, pose.fov)),
   };
 }
 
