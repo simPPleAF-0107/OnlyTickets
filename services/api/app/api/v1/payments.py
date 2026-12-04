@@ -14,6 +14,7 @@ from app.dependencies import get_current_user
 from app.modules.auth.models import User
 from app.modules.bookings.service import BookingService
 from app.modules.payments.models import Payment
+from app.realtime.manager import seat_ws_manager
 
 router = APIRouter()
 
@@ -118,6 +119,11 @@ async def verify_payment(
         await db.flush()
 
         enriched = await service.get_booking(booking.id)
+        sold_seat_ids = [
+            bs.venue_seat_id
+            for bs in ((enriched.seats if enriched else None) or [])
+            if bs.venue_seat_id
+        ]
         tickets = [
             {
                 "ticket_code": bs.ticket.ticket_code,
@@ -127,6 +133,13 @@ async def verify_payment(
             for bs in ((enriched.seats if enriched else None) or [])
             if bs.ticket
         ]
+
+        await db.commit()
+        await seat_ws_manager.broadcast_seat_event(
+            schedule_id=booking.event_schedule_id,
+            event_type="SEAT_SOLD",
+            seat_ids=sold_seat_ids,
+        )
 
         return {
             "success": True,

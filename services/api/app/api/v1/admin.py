@@ -23,7 +23,8 @@ from app.modules.events.schemas import (
 from app.modules.inventory.models import EventPricing, EventSeatInventory, TicketCategory
 from app.modules.venues.models import Venue, VenueSeat, VenueSection
 from app.modules.venues.schemas import VenueResponse
-from app.workers.hold_expiry import release_expired_holds
+from app.realtime.manager import seat_ws_manager
+from app.workers.hold_expiry import release_expired_holds_with_details
 
 router = APIRouter()
 
@@ -231,5 +232,13 @@ async def create_schedule(
 @router.post("/holds/expire", dependencies=[Depends(require_admin_key)])
 async def trigger_hold_expiry(db: AsyncSession = Depends(get_async_session)):
     """Expire overdue seat holds and release inventory back to AVAILABLE."""
-    expired_count = await release_expired_holds(db)
-    return {"success": True, "data": {"expired_bookings": expired_count}}
+    released = await release_expired_holds_with_details(db)
+    await db.commit()
+    for schedule_id, seat_ids in released:
+        if seat_ids:
+            await seat_ws_manager.broadcast_seat_event(
+                schedule_id=schedule_id,
+                event_type="SEAT_RELEASED",
+                seat_ids=seat_ids,
+            )
+    return {"success": True, "data": {"expired_bookings": len(released)}}

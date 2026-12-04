@@ -14,6 +14,7 @@ from app.api.v1 import (
     schedules,
     tickets,
     venues,
+    ws,
 )
 
 router = APIRouter(prefix="/api/v1")
@@ -29,3 +30,4 @@ router.include_router(payments.router, prefix="/payments", tags=["Payments"])
 router.include_router(favorites.router, prefix="/favorites", tags=["Favorites"])
 router.include_router(tickets.router, prefix="/tickets", tags=["Tickets"])
 router.include_router(admin.router, prefix="/admin", tags=["Admin"])
+router.include_router(ws.router, prefix="/ws", tags=["Realtime"])

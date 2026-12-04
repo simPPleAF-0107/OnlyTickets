@@ -14,6 +14,7 @@ from app.modules.bookings.models import Booking
 from app.modules.bookings.schemas import HoldRequest
 from app.modules.bookings.service import BookingService
 from app.modules.venues.models import Venue
+from app.realtime.manager import seat_ws_manager
 
 router = APIRouter()
 
@@ -104,6 +105,12 @@ async def hold_seats(
         booking = await service.create_hold(
             user_id=user.id,
             schedule_id=body.schedule_id,
+            seat_ids=body.seat_ids,
+        )
+        await db.commit()
+        await seat_ws_manager.broadcast_seat_event(
+            schedule_id=booking.event_schedule_id,
+            event_type="SEAT_HELD",
             seat_ids=body.seat_ids,
         )
         return {
