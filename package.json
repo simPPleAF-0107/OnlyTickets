@@ -1,0 +1,20 @@
+{
+  "name": "venu",
+  "version": "1.0.0",
+  "private": true,
+  "description": "VENU — See it. Feel it. Book it. Immersive 3D event discovery and ticket booking platform.",
+  "scripts": {
+    "dev:web": "pnpm --filter @venu/web dev",
+    "dev:admin": "pnpm --filter @venu/admin dev",
+    "dev:api": "cd services/api && uvicorn app.main:app --reload --host 0.0.0.0 --port 8000",
+    "build:web": "pnpm --filter @venu/web build",
+    "build:admin": "pnpm --filter @venu/admin build",
+    "build:packages": "pnpm --filter './packages/**' build",
+    "lint": "pnpm -r lint",
+    "test": "pnpm -r test",
+    "clean": "pnpm -r exec rm -rf node_modules .next dist .turbo"
+  },
+  "keywords": ["event-booking", "3d-visualization", "ticketing", "venue"],
+  "author": "VENU",
+  "license": "UNLICENSED"
+}
