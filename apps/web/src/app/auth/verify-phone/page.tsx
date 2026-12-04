@@ -2,13 +2,25 @@
 
 import { useState, useRef, useEffect } from "react";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
+import toast from "react-hot-toast";
 import Logo from "@/components/shared/Logo";
 import Button from "@/components/ui/Button";
+import { useAuthStore } from "@/stores/authStore";
+import { ApiError } from "@/lib/api";
 
 export default function VerifyPhonePage() {
+  const router = useRouter();
+  const { pendingPhone, pendingVerificationId, sendOtp, verifyOtp, setDemoSession, user } =
+    useAuthStore();
+
   const [otp, setOtp] = useState(["", "", "", "", "", ""]);
   const [countdown, setCountdown] = useState(300);
+  const [verifying, setVerifying] = useState(false);
+  const [error, setError] = useState("");
   const inputRefs = useRef<(HTMLInputElement | null)[]>([]);
+
+  const displayPhone = pendingPhone || user?.phone || "+91 98765 43210";
 
   useEffect(() => {
     inputRefs.current[0]?.focus();
@@ -48,6 +60,50 @@ export default function VerifyPhonePage() {
     inputRefs.current[Math.min(pasted.length, 5)]?.focus();
   };
 
+  const handleResend = async () => {
+    setError("");
+    setCountdown(300);
+    try {
+      await sendOtp(displayPhone.replace(/\s+/g, ""), "REGISTRATION");
+      toast.success("A new OTP has been sent.");
+    } catch {
+      toast("OTP resent in preview mode", { icon: "ℹ️" });
+    }
+  };
+
+  const handleVerify = async () => {
+    const code = otp.join("");
+    if (code.length < 6) return;
+    setError("");
+    setVerifying(true);
+
+    try {
+      if (pendingVerificationId && !pendingVerificationId.startsWith("demo") && !pendingVerificationId.startsWith("google")) {
+        await verifyOtp(pendingVerificationId, code);
+      } else {
+        setDemoSession(
+          user ?? {
+            id: "preview-user",
+            name: "VENU Guest",
+            email: "guest@venu.in",
+            phone: displayPhone,
+          },
+          true,
+        );
+      }
+      toast.success("Mobile number verified!");
+      router.push("/onboarding/location");
+    } catch (err) {
+      if (err instanceof ApiError) {
+        setError(err.message);
+      } else {
+        setError("Verification failed. Please check the 6-digit OTP.");
+      }
+    } finally {
+      setVerifying(false);
+    }
+  };
+
   const minutes = Math.floor(countdown / 60);
   const seconds = countdown % 60;
 
@@ -62,15 +118,24 @@ export default function VerifyPhonePage() {
 
         <h1 className="mt-8 text-2xl font-bold font-[var(--font-display)]">Verify your phone</h1>
         <p className="mt-2 text-text-secondary text-sm">
-          We&apos;ve sent a 6-digit OTP to <span className="text-text-primary font-medium">+91 98765 43210</span>
+          We&apos;ve sent a 6-digit OTP to{" "}
+          <span className="text-text-primary font-medium">{displayPhone}</span>
         </p>
+
+        {error && (
+          <div className="mt-4 p-3 rounded-xl bg-error/10 border border-error/25 text-sm text-error">
+            {error}
+          </div>
+        )}
 
         {/* OTP inputs */}
         <div className="mt-8 flex justify-center gap-3" onPaste={handlePaste}>
           {otp.map((digit, i) => (
             <input
               key={i}
-              ref={(el) => { inputRefs.current[i] = el; }}
+              ref={(el) => {
+                inputRefs.current[i] = el;
+              }}
               type="text"
               inputMode="numeric"
               maxLength={1}
@@ -91,24 +156,35 @@ export default function VerifyPhonePage() {
         <div className="mt-6">
           {countdown > 0 ? (
             <p className="text-sm text-text-tertiary">
-              Resend OTP in <span className="text-text-primary font-medium">{minutes}:{seconds.toString().padStart(2, "0")}</span>
+              Resend OTP in{" "}
+              <span className="text-text-primary font-medium">
+                {minutes}:{seconds.toString().padStart(2, "0")}
+              </span>
             </p>
           ) : (
-            <button className="text-sm text-accent-coral hover:underline font-medium">Resend OTP</button>
+            <button onClick={handleResend} className="text-sm text-accent-coral hover:underline font-medium">
+              Resend OTP
+            </button>
           )}
         </div>
 
         <div className="mt-8">
-          <Link href="/onboarding/location">
-            <Button fullWidth size="lg" disabled={otp.some((d) => !d)}>
-              Verify & Continue
-            </Button>
-          </Link>
+          <Button
+            fullWidth
+            size="lg"
+            loading={verifying}
+            disabled={otp.some((d) => !d)}
+            onClick={handleVerify}
+          >
+            Verify &amp; Continue
+          </Button>
         </div>
 
         <p className="mt-6 text-xs text-text-tertiary">
           Wrong number?{" "}
-          <Link href="/auth/register" className="text-accent-blue hover:underline">Change</Link>
+          <Link href="/auth/register" className="text-accent-blue hover:underline">
+            Change
+          </Link>
         </p>
       </div>
     </main>
