@@ -13,14 +13,13 @@ from app.core.validators import is_valid_uuid
 from app.database import get_async_session
 from app.modules.events.models import Event, EventSchedule
 from app.modules.inventory.models import EventSeatInventory, TicketCategory
-from app.modules.venues.models import VenueSeat, VenueSection
-from app.modules.venues.models import Venue
+from app.modules.venues.models import Venue, VenueConfiguration, VenueSeat, VenueSection
 
 router = APIRouter()
 
 
 async def _resolve_schedule(db: AsyncSession, schedule_id: str) -> EventSchedule | None:
-    """Resolve schedule UUID, or map well-known demo aliases to the first live schedule."""
+    """Resolve schedule UUID, or map well-known demo aliases to live Cinema / Stadium schedules."""
     if is_valid_uuid(schedule_id):
         res = await db.execute(
             select(EventSchedule)
@@ -29,13 +28,15 @@ async def _resolve_schedule(db: AsyncSession, schedule_id: str) -> EventSchedule
         )
         return res.scalar_one_or_none()
 
+    now = datetime.now(timezone.utc)
     if schedule_id in ("demo", "sched-1"):
-        now = datetime.now(timezone.utc)
         res = await db.execute(
             select(EventSchedule)
             .options(selectinload(EventSchedule.event))
             .join(EventSchedule.event)
+            .join(Venue, EventSchedule.venue_id == Venue.id)
             .where(
+                Venue.venue_type == "CINEMA",
                 Event.status == "PUBLISHED",
                 EventSchedule.status.in_(("SCHEDULED", "LIVE")),
                 (EventSchedule.booking_opens_at == None) | (EventSchedule.booking_opens_at <= now),
@@ -43,6 +44,26 @@ async def _resolve_schedule(db: AsyncSession, schedule_id: str) -> EventSchedule
             .order_by(EventSchedule.starts_at)
             .limit(1)
         )
+        return res.scalar_one_or_none()
+
+    if schedule_id in ("stadium-demo", "stadium", "stadium-sports"):
+        stmt = (
+            select(EventSchedule)
+            .options(selectinload(EventSchedule.event))
+            .join(EventSchedule.event)
+            .join(Venue, EventSchedule.venue_id == Venue.id)
+            .outerjoin(VenueConfiguration, EventSchedule.venue_configuration_id == VenueConfiguration.id)
+            .where(
+                Venue.venue_type == "STADIUM",
+                Event.status == "PUBLISHED",
+                EventSchedule.status.in_(("SCHEDULED", "LIVE")),
+                (EventSchedule.booking_opens_at == None) | (EventSchedule.booking_opens_at <= now),
+            )
+        )
+        if schedule_id == "stadium-sports":
+            stmt = stmt.where(VenueConfiguration.config_type == "SPORTS")
+        stmt = stmt.order_by(EventSchedule.starts_at).limit(1)
+        res = await db.execute(stmt)
         return res.scalar_one_or_none()
 
     return None
@@ -57,6 +78,13 @@ async def get_seat_map(schedule_id: str, db: AsyncSession = Depends(get_async_se
 
     venue_res = await db.execute(select(Venue).where(Venue.id == schedule.venue_id))
     venue = venue_res.scalar_one_or_none()
+
+    config = None
+    if schedule.venue_configuration_id:
+        cfg_res = await db.execute(
+            select(VenueConfiguration).where(VenueConfiguration.id == schedule.venue_configuration_id)
+        )
+        config = cfg_res.scalar_one_or_none()
 
     inv_result = await db.execute(
         select(EventSeatInventory, VenueSeat, VenueSection, TicketCategory)
@@ -126,6 +154,8 @@ async def get_seat_map(schedule_id: str, db: AsyncSession = Depends(get_async_se
             "venue_name": venue.name if venue else None,
             "venue_type": venue.venue_type if venue else "CINEMA",
             "configuration_id": schedule.venue_configuration_id,
+            "stage_configuration": config.stage_configuration if config else None,
+            "environment_settings": config.environment_settings if config else None,
             "sections": list(sections_map.values()),
             "seats": seats,
             "total_seats": len(seats),

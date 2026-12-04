@@ -220,3 +220,67 @@ async def test_end_to_end_booking_payment_ticket_and_seat_lock_conflict(db_clien
     fav_del = await client.delete("/api/v1/favorites/ar-rahman-live", headers=headers_a)
     assert fav_del.status_code == 200
     assert len((await client.get("/api/v1/favorites", headers=headers_a)).json()["data"]) == 0
+
+
+async def test_stadium_seed_config_and_end_to_end_booking(db_client):
+    client, session_factory = db_client
+
+    # Verify Kalinga Arena venue metadata
+    venue_res = await client.get("/api/v1/venues/kalinga-arena-stadium")
+    assert venue_res.status_code == 200
+    venue_data = venue_res.json()["data"]
+    assert venue_data["venue_type"] == "STADIUM"
+    assert venue_data["total_capacity"] == 512
+
+    # Verify CONCERT stadium schedule seat map & stage config
+    sm_res = await client.get("/api/v1/schedules/stadium-demo/seat-map")
+    assert sm_res.status_code == 200
+    sm = sm_res.json()["data"]
+    assert sm["venue_type"] == "STADIUM"
+    assert sm["total_seats"] == 512
+    assert sm["available_seats"] == 512
+    assert len(sm["sections"]) == 16
+    assert sm["stage_configuration"]["mode"] == "CONCERT"
+    assert sm["environment_settings"]["open_air"] is False
+
+    # Verify SPORTS open-air stadium schedule config
+    sp_res = await client.get("/api/v1/schedules/stadium-sports/seat-map")
+    assert sp_res.status_code == 200
+    sp = sp_res.json()["data"]
+    assert sp["stage_configuration"]["mode"] == "SPORTS"
+    assert sp["environment_settings"]["open_air"] is True
+    assert 400 <= sp["total_seats"] <= 600
+
+    # Verify user can hold and confirm a stadium VIP seat end-to-end
+    _, token = await _create_verified_user(
+        client, session_factory, name="Stadium Fan", email="fan@example.com", phone="9876500001"
+    )
+    headers = {"Authorization": f"Bearer {token}"}
+    target_seat = sm["seats"][0]["id"]
+    hold_res = await client.post(
+        "/api/v1/bookings/hold",
+        json={"schedule_id": sm["schedule_id"], "seat_ids": [target_seat]},
+        headers=headers,
+    )
+    assert hold_res.status_code == 201, hold_res.text
+    booking_id = hold_res.json()["data"]["booking_id"]
+
+    order_res = await client.post(
+        "/api/v1/payments/create-order",
+        json={"booking_id": booking_id, "payment_method": "UPI"},
+        headers=headers,
+    )
+    assert order_res.status_code == 200
+    order_id = order_res.json()["data"]["order_id"]
+
+    verify_res = await client.post(
+        "/api/v1/payments/verify",
+        json={"booking_id": booking_id, "payment_id": f"pay_{order_id}"},
+        headers=headers,
+    )
+    assert verify_res.status_code == 200
+    assert verify_res.json()["data"]["status"] == "CONFIRMED"
+
+    sm_after = (await client.get(f"/api/v1/schedules/{sm['schedule_id']}/seat-map")).json()["data"]
+    assert sm_after["available_seats"] == 511
+

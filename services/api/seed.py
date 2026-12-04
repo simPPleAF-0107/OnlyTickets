@@ -18,11 +18,12 @@ Usage:
 from __future__ import annotations
 
 import asyncio
+import math
 import sys
 from datetime import datetime, timedelta, timezone
 from uuid import uuid4
 
-from sqlalchemy import select
+from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 sys.path.insert(0, ".")
@@ -39,6 +40,7 @@ from app.modules.payments.models import *   # noqa: F401, F403
 from app.modules.tickets.models import *    # noqa: F401, F403
 from app.modules.venues.models import *     # noqa: F401, F403
 
+from app.modules.bookings.models import Booking  # noqa: E402
 from app.modules.events.models import Category, Event, EventSchedule  # noqa: E402
 from app.modules.inventory.models import (  # noqa: E402
     EventPricing,
@@ -58,6 +60,153 @@ IST = timezone(timedelta(hours=5, minutes=30))
 
 def uid() -> str:
     return str(uuid4())
+
+
+def _build_stadium_layout() -> tuple[list[dict], list[dict]]:
+    """
+    Generate the 16 Kalinga Arena sections (4 tiers x 4 sectors) and ~512 radial seats
+    matching @venu/venue-engine-core's buildConcertStadiumSeats geometry.
+    """
+    tiers = [
+        {
+            "code": "PLATINUM",
+            "name": "VIP Pit",
+            "tix": "platinum",
+            "sec_type": "VIP",
+            "rows": ["A", "B"],
+            "seats_per_sec": 10,
+            "inner_r": 7.4,
+            "row_spacing": 1.05,
+            "base_y": 0.25,
+            "row_elev": 0.18,
+            "price_paise": 500000,
+            "is_vip": True,
+        },
+        {
+            "code": "GOLD",
+            "name": "Gold Lower Bowl",
+            "tix": "gold",
+            "sec_type": "FLOOR",
+            "rows": ["C", "D", "E", "F"],
+            "seats_per_sec": 9,
+            "inner_r": 11.2,
+            "row_spacing": 1.15,
+            "base_y": 1.5,
+            "row_elev": 0.45,
+            "price_paise": 350000,
+            "is_vip": False,
+        },
+        {
+            "code": "SILVER",
+            "name": "Silver Middle Bowl",
+            "tix": "silver",
+            "sec_type": "MEZZANINE",
+            "rows": ["G", "H", "I", "J"],
+            "seats_per_sec": 10,
+            "inner_r": 17.6,
+            "row_spacing": 1.2,
+            "base_y": 4.3,
+            "row_elev": 0.55,
+            "price_paise": 200000,
+            "is_vip": False,
+        },
+        {
+            "code": "GENERAL",
+            "name": "General Upper Bowl",
+            "tix": "general",
+            "sec_type": "BALCONY",
+            "rows": ["K", "L", "M"],
+            "seats_per_sec": 11,
+            "inner_r": 24.4,
+            "row_spacing": 1.25,
+            "base_y": 7.8,
+            "row_elev": 0.65,
+            "price_paise": 80000,
+            "is_vip": False,
+        },
+    ]
+    sectors = [
+        ("North", "N", 0.0, math.pi * 0.5),
+        ("East", "E", math.pi * 0.5, math.pi),
+        ("South", "S", math.pi, math.pi * 1.5),
+        ("West", "W", math.pi * 1.5, math.pi * 2.0),
+    ]
+
+    aisle_width = 2.2
+    seat_width = 0.54
+    stage_radius = 4.4
+    catwalk_length = 5.4
+    min_step = seat_width + 0.14
+
+    sections: list[dict] = []
+    seats_meta: list[dict] = []
+
+    order = 1
+    for tier in tiers:
+        for sec_name, sec_code, start_a, end_a in sectors:
+            full_sec_code = f"{tier['code']}-{sec_code}"
+            sections.append(
+                {
+                    "code": full_sec_code,
+                    "name": f"{tier['name']} · {sec_name}",
+                    "sec_type": tier["sec_type"],
+                    "tix": tier["tix"],
+                    "price_paise": tier["price_paise"],
+                    "display_order": order,
+                    "tier_code": tier["code"],
+                    "sector_code": sec_code,
+                }
+            )
+            order += 1
+
+            for r_idx, row_label in enumerate(tier["rows"]):
+                r = tier["inner_r"] + r_idx * tier["row_spacing"] + 0.55
+                y = tier["base_y"] + r_idx * tier["row_elev"]
+                half_aisle = min(0.32, (aisle_width * 0.5) / max(2.0, r))
+                u_start = start_a + half_aisle
+                u_end = end_a - half_aisle
+                u_arc = max(0.15, u_end - u_start)
+                arc_len = u_arc * r
+
+                min_ang_step = min_step / r
+                max_fit = max(1, int(arc_len // min_step) + 1)
+                count = min(tier["seats_per_sec"], max_fit)
+                ang_step = max(min_ang_step, u_arc / (count - 1)) if count > 1 else 0.0
+                eff_span = ang_step * max(0, count - 1)
+                center = (u_start + u_end) * 0.5
+                first_theta = center - eff_span * 0.5 if count > 1 else center
+
+                for i in range(count):
+                    theta = first_theta + i * ang_step
+                    x = r * math.sin(theta)
+                    z = r * math.cos(theta)
+                    if (
+                        tier["is_vip"]
+                        and abs(x) < 1.35
+                        and z > stage_radius
+                        and z < stage_radius + catwalk_length + 1.2
+                    ):
+                        continue
+
+                    yaw = math.atan2(x, z)
+                    seats_meta.append(
+                        {
+                            "section_code": full_sec_code,
+                            "tier_code": tier["code"],
+                            "sector_code": sec_code,
+                            "tix": tier["tix"],
+                            "price_paise": tier["price_paise"],
+                            "row_label": row_label,
+                            "seat_number": f"{sec_code}{i + 1}",
+                            "x": round(x, 4),
+                            "y": round(y, 4),
+                            "z": round(z, 4),
+                            "yaw": round(yaw, 4),
+                            "is_accessible": (i == 0 and row_label in ("C", "G")),
+                        }
+                    )
+
+    return sections, seats_meta
 
 
 async def seed(session: AsyncSession) -> dict[str, int]:
@@ -325,6 +474,147 @@ async def seed(session: AsyncSession) -> dict[str, int]:
 
     await session.flush()
 
+    # ── 5B. Second Venue — Kalinga Arena Concert Stadium (~512 seats) ────
+    stadium_slug = "kalinga-arena-stadium"
+    st_res = await session.execute(select(Venue).where(Venue.slug == stadium_slug))
+    stadium_venue = st_res.scalar_one_or_none()
+    if not stadium_venue:
+        stadium_venue = Venue(
+            id=uid(),
+            city_id=bbsr.id,
+            name="Kalinga Arena — Concert Stadium",
+            slug=stadium_slug,
+            address="Nayapalli Sports Complex, Bhubaneswar 751012, Odisha, India",
+            latitude=20.2896,
+            longitude=85.8189,
+            timezone="Asia/Kolkata",
+            total_capacity=512,
+            venue_type="STADIUM",
+            description=(
+                "Circular 360-degree concert and sports stadium featuring a central stage, "
+                "catwalk extension, four stepped seating rings, radial staircases, and open-air roof."
+            ),
+            facilities=["360° Central Stage", "VIP Pit", "Open-Air Retractable Roof", "F&B Concourse", "Wheelchair Access"],
+        )
+        session.add(stadium_venue)
+        counts["venues"] += 1
+        await session.flush()
+
+    st_cfg_concert_res = await session.execute(
+        select(VenueConfiguration).where(
+            VenueConfiguration.venue_id == stadium_venue.id,
+            VenueConfiguration.name == "Concert 360 Central Stage",
+        )
+    )
+    st_concert_cfg = st_cfg_concert_res.scalar_one_or_none()
+    if not st_concert_cfg:
+        st_concert_cfg = VenueConfiguration(
+            id=uid(),
+            venue_id=stadium_venue.id,
+            name="Concert 360 Central Stage",
+            config_type="CONCERT",
+            stage_configuration={
+                "mode": "CONCERT",
+                "stage_radius": 4.4,
+                "catwalk_length": 5.4,
+                "num_sections": 4,
+            },
+            environment_settings={
+                "open_air": False,
+                "bg_color": "#090B12",
+            },
+            status="ACTIVE",
+        )
+        session.add(st_concert_cfg)
+        await session.flush()
+
+    st_cfg_sports_res = await session.execute(
+        select(VenueConfiguration).where(
+            VenueConfiguration.venue_id == stadium_venue.id,
+            VenueConfiguration.name == "Open-Air Stadium Pitch",
+        )
+    )
+    st_sports_cfg = st_cfg_sports_res.scalar_one_or_none()
+    if not st_sports_cfg:
+        st_sports_cfg = VenueConfiguration(
+            id=uid(),
+            venue_id=stadium_venue.id,
+            name="Open-Air Stadium Pitch",
+            config_type="SPORTS",
+            stage_configuration={
+                "mode": "SPORTS",
+                "stage_radius": 4.4,
+                "catwalk_length": 0.0,
+                "num_sections": 4,
+            },
+            environment_settings={
+                "open_air": True,
+                "bg_color": "#0D1322",
+            },
+            status="ACTIVE",
+        )
+        session.add(st_sports_cfg)
+        await session.flush()
+
+    st_sections_def, st_seats_def = _build_stadium_layout()
+    stadium_sec_map: dict[str, VenueSection] = {}
+    for sdef in st_sections_def:
+        sec_res = await session.execute(
+            select(VenueSection).where(
+                VenueSection.venue_id == stadium_venue.id,
+                VenueSection.section_code == sdef["code"],
+            )
+        )
+        sec = sec_res.scalar_one_or_none()
+        if not sec:
+            sec_cap = sum(1 for item in st_seats_def if item["section_code"] == sdef["code"])
+            sec = VenueSection(
+                id=uid(),
+                venue_id=stadium_venue.id,
+                name=sdef["name"],
+                section_code=sdef["code"],
+                section_type=sdef["sec_type"],
+                capacity=sec_cap,
+                display_order=sdef["display_order"],
+            )
+            session.add(sec)
+            counts["sections"] += 1
+            await session.flush()
+        stadium_sec_map[sdef["code"]] = sec
+
+    stadium_seats: list[tuple[VenueSeat, dict]] = []
+    for sm in st_seats_def:
+        sec = stadium_sec_map[sm["section_code"]]
+        seat_res = await session.execute(
+            select(VenueSeat).where(
+                VenueSeat.venue_id == stadium_venue.id,
+                VenueSeat.section_id == sec.id,
+                VenueSeat.row_label == sm["row_label"],
+                VenueSeat.seat_number == sm["seat_number"],
+            )
+        )
+        seat = seat_res.scalar_one_or_none()
+        if not seat:
+            seat = VenueSeat(
+                id=uid(),
+                venue_id=stadium_venue.id,
+                section_id=sec.id,
+                row_label=sm["row_label"],
+                seat_number=sm["seat_number"],
+                position_x=sm["x"],
+                position_y=sm["y"],
+                position_z=sm["z"],
+                rotation_y=sm["yaw"],
+                eye_height=1.2,
+                view_target={"x": 0, "y": 2.2, "z": 0},
+                is_accessible=sm["is_accessible"],
+            )
+            session.add(seat)
+            counts["seats"] += 1
+        stadium_seats.append((seat, sm))
+
+    await session.flush()
+
     # ── 6. Sample Events + Deterministic Schedules ───────────────────
     now = datetime.now(IST)
     anchor_date = now.replace(hour=19, minute=0, second=0, microsecond=0)
@@ -334,12 +624,13 @@ async def seed(session: AsyncSession) -> dict[str, int]:
             "title": "AR Rahman — Infinite Love Tour",
             "slug": "ar-rahman-live",
             "cat": "concerts",
+            "venue_kind": "STADIUM_CONCERT",
             "desc": "The Mozart of Madras brings his legendary catalog to life with a full symphony orchestra and spatial visuals.",
             "short": "A once-in-a-lifetime live concert experience",
             "lang": "Hindi",
             "duration": 150,
             "age": None,
-            "tags": ["AR Rahman", "Concert", "Live Music"],
+            "tags": ["AR Rahman", "Concert", "Live Music", "360 Stage"],
             "cover": "https://images.unsplash.com/photo-1540039155733-5bb30b53aa14?w=1200",
             "starts_offset_days": 7,
             "upcoming_only": False,
@@ -348,6 +639,7 @@ async def seed(session: AsyncSession) -> dict[str, int]:
             "title": "Pushpa 3: The Rampage",
             "slug": "pushpa-3",
             "cat": "movies",
+            "venue_kind": "CINEMA",
             "desc": "The blockbuster saga continues in Dolby Atmos. Experience your seat view in 3D before booking.",
             "short": "Mass action entertainer of the year",
             "lang": "Telugu",
@@ -362,12 +654,13 @@ async def seed(session: AsyncSession) -> dict[str, int]:
             "title": "India vs Australia — ODI Series 2027",
             "slug": "india-vs-australia-odi-2027",
             "cat": "sports",
+            "venue_kind": "STADIUM_SPORTS",
             "desc": "Watch Team India take on Australia in a thrilling ODI encounter.",
             "short": "Live international cricket action",
             "lang": "English",
             "duration": 480,
             "age": None,
-            "tags": ["Cricket", "ODI", "Live"],
+            "tags": ["Cricket", "ODI", "Live", "Open-Air"],
             "cover": "https://images.unsplash.com/photo-1540747913346-19e32dc3e97e?w=1200",
             "starts_offset_days": 10,
             "upcoming_only": False,
@@ -376,6 +669,7 @@ async def seed(session: AsyncSession) -> dict[str, int]:
             "title": "Hamlet — Royal Shakespeare Company",
             "slug": "hamlet",
             "cat": "theatre",
+            "venue_kind": "CINEMA",
             "desc": "A stunning modern revival of Shakespeare's greatest tragedy on stage.",
             "short": "Shakespeare reimagined for a new generation",
             "lang": "English",
@@ -390,6 +684,7 @@ async def seed(session: AsyncSession) -> dict[str, int]:
             "title": "TEDx Bhubaneswar 2027",
             "slug": "tedx-bhubaneswar-2027",
             "cat": "events",
+            "venue_kind": "CINEMA",
             "desc": "Ideas worth spreading. Join innovators and thinkers at TEDx Bhubaneswar's flagship event.",
             "short": "Ideas that inspire and transform",
             "lang": "English",
@@ -404,6 +699,7 @@ async def seed(session: AsyncSession) -> dict[str, int]:
             "title": "Diljit Dosanjh — Dil-Luminati India Tour",
             "slug": "diljit-dosanjh",
             "cat": "concerts",
+            "venue_kind": "STADIUM_CONCERT",
             "desc": "Tickets open soon! Register your interest for India's biggest stadium concert tour.",
             "short": "Bookings opening soon",
             "lang": "Hindi",
@@ -416,16 +712,24 @@ async def seed(session: AsyncSession) -> dict[str, int]:
         },
     ]
 
-    schedule_ids: list[str] = []
+    schedule_targets: list[tuple[str, str]] = []
     for edata in events_data:
         cat = categories[edata["cat"]]
+        vkind = edata["venue_kind"]
+        target_venue = stadium_venue if vkind.startswith("STADIUM") else venue
+        target_cfg = (
+            st_sports_cfg
+            if vkind == "STADIUM_SPORTS"
+            else (st_concert_cfg if vkind == "STADIUM_CONCERT" else venue_config)
+        )
+
         ev_res = await session.execute(select(Event).where(Event.slug == edata["slug"]))
         event = ev_res.scalar_one_or_none()
         if not event:
             event = Event(
                 id=uid(),
                 category_id=cat.id,
-                venue_id=venue.id,
+                venue_id=target_venue.id,
                 title=edata["title"],
                 slug=edata["slug"],
                 description=edata["desc"],
@@ -461,8 +765,8 @@ async def seed(session: AsyncSession) -> dict[str, int]:
             schedule = EventSchedule(
                 id=uid(),
                 event_id=event.id,
-                venue_id=venue.id,
-                venue_configuration_id=venue_config.id,
+                venue_id=target_venue.id,
+                venue_configuration_id=target_cfg.id,
                 starts_at=starts_at,
                 ends_at=starts_at + timedelta(minutes=edata["duration"]),
                 timezone="Asia/Kolkata",
@@ -472,7 +776,25 @@ async def seed(session: AsyncSession) -> dict[str, int]:
             session.add(schedule)
             counts["schedules"] += 1
             await session.flush()
-        schedule_ids.append(schedule.id)
+        elif vkind.startswith("STADIUM") and schedule.venue_id != target_venue.id:
+            # Safely migrate unbooked Phase 2A cinema placeholder inventory to Kalinga Arena
+            existing_booking = (
+                await session.execute(
+                    select(Booking.id).where(Booking.event_schedule_id == schedule.id).limit(1)
+                )
+            ).scalar_one_or_none()
+            if not existing_booking:
+                await session.execute(
+                    delete(EventSeatInventory).where(
+                        EventSeatInventory.event_schedule_id == schedule.id
+                    )
+                )
+                event.venue_id = target_venue.id
+                schedule.venue_id = target_venue.id
+                schedule.venue_configuration_id = target_cfg.id
+                await session.flush()
+
+        schedule_targets.append((schedule.id, vkind))
 
     # ── 7. Event Pricing + Seat Inventory ────────────────────────────
     price_map = {
@@ -482,7 +804,7 @@ async def seed(session: AsyncSession) -> dict[str, int]:
         "general": 80000,
     }
 
-    for schedule_id in schedule_ids:
+    for schedule_id, vkind in schedule_targets:
         for tix_key, tc in tix_cats.items():
             ep_res = await session.execute(
                 select(EventPricing).where(
@@ -510,19 +832,36 @@ async def seed(session: AsyncSession) -> dict[str, int]:
             )
         )
         existing_seat_ids = set(existing_inv_res.scalars().all())
-        for seat, tix_key, price in all_seats:
-            if seat.id not in existing_seat_ids:
-                session.add(
-                    EventSeatInventory(
-                        id=uid(),
-                        event_schedule_id=schedule_id,
-                        venue_seat_id=seat.id,
-                        ticket_category_id=tix_cats[tix_key].id,
-                        status="AVAILABLE",
-                        price_minor=price,
+        if vkind.startswith("STADIUM"):
+            for seat, sm in stadium_seats:
+                if vkind == "STADIUM_SPORTS" and sm["tier_code"] == "PLATINUM" and sm["sector_code"] == "N":
+                    continue
+                if seat.id not in existing_seat_ids:
+                    session.add(
+                        EventSeatInventory(
+                            id=uid(),
+                            event_schedule_id=schedule_id,
+                            venue_seat_id=seat.id,
+                            ticket_category_id=tix_cats[sm["tix"]].id,
+                            status="AVAILABLE",
+                            price_minor=sm["price_paise"],
+                        )
                     )
-                )
-                counts["inventory"] += 1
+                    counts["inventory"] += 1
+        else:
+            for seat, tix_key, price in all_seats:
+                if seat.id not in existing_seat_ids:
+                    session.add(
+                        EventSeatInventory(
+                            id=uid(),
+                            event_schedule_id=schedule_id,
+                            venue_seat_id=seat.id,
+                            ticket_category_id=tix_cats[tix_key].id,
+                            status="AVAILABLE",
+                            price_minor=price,
+                        )
+                    )
+                    counts["inventory"] += 1
 
     await session.flush()
     return counts
