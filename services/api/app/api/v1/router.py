@@ -2,7 +2,17 @@
 
 from fastapi import APIRouter
 
-from app.api.v1 import auth, cities, categories, events, venues, schedules, bookings, payments
+from app.api.v1 import (
+    admin,
+    auth,
+    bookings,
+    categories,
+    cities,
+    events,
+    payments,
+    schedules,
+    venues,
+)
 
 router = APIRouter(prefix="/api/v1")
 
@@ -14,3 +24,4 @@ router.include_router(venues.router, prefix="/venues", tags=["Venues"])
 router.include_router(schedules.router, prefix="/schedules", tags=["Schedules"])
 router.include_router(bookings.router, prefix="/bookings", tags=["Bookings"])
 router.include_router(payments.router, prefix="/payments", tags=["Payments"])
+router.include_router(admin.router, prefix="/admin", tags=["Admin"])
