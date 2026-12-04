@@ -64,6 +64,10 @@ async def verify_payment(
     from app.modules.bookings.service import BookingService
 
     service = BookingService(db)
+    existing = await service.get_booking(booking_id)
+    if not existing or existing.user_id != user.id:
+        raise HTTPException(status_code=404, detail="Booking not found")
+
     try:
         booking = await service.confirm_booking(booking_id)
         return {
