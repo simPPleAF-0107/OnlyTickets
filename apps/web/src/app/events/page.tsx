@@ -56,9 +56,20 @@ export default function EventsPage() {
   const [activeCategory, setActiveCategory] = useState<string>("all");
   const [sortBy, setSortBy] = useState<string>("date");
 
-  const filteredEvents = activeCategory === "all"
-    ? DEMO_EVENTS
-    : DEMO_EVENTS.filter((e) => e.category === activeCategory);
+  const filteredEvents = (activeCategory === "all"
+    ? [...DEMO_EVENTS]
+    : DEMO_EVENTS.filter((e) => e.category === activeCategory)
+  ).sort((a, b) => {
+    if (sortBy === "price") {
+      const pa = Number(a.price.replace(/[^\d]/g, ""));
+      const pb = Number(b.price.replace(/[^\d]/g, ""));
+      return pa - pb;
+    }
+    if (sortBy === "name") {
+      return a.title.localeCompare(b.title);
+    }
+    return new Date(a.date).getTime() - new Date(b.date).getTime();
+  });
 
   return (
     <main className="min-h-screen bg-bg-primary">
