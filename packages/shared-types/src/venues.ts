@@ -42,6 +42,8 @@ export interface SeatMapSeatDTO {
   id: string;
   inventory_id: string;
   section_id: string;
+  section_code?: string;
+  section_name?: string;
   row: string;
   number: string;
   position: Vector3DTO;
@@ -58,7 +60,13 @@ export interface SeatMapSeatDTO {
 
 export interface SeatMapDTO {
   schedule_id: string;
+  event_id?: string;
+  event_title?: string | null;
+  event_slug?: string | null;
+  starts_at?: string | null;
   venue_id: string;
+  venue_name?: string | null;
+  venue_type?: VenueArchetype;
   configuration_id: string | null;
   sections: SeatMapSectionDTO[];
   seats: SeatMapSeatDTO[];

@@ -7,14 +7,17 @@ import type {
   EventDetailDTO,
   EventScheduleDTO,
   EventSummaryDTO,
+  FavoriteItemDTO,
   HoldRequestPayload,
   LoginPayload,
   OTPSendPayload,
   OTPVerifyPayload,
   PaymentMethodType,
   PaymentOrderDTO,
+  PaymentVerifyDTO,
   RegisterPayload,
   SeatMapDTO,
+  TicketDTO,
   TokenPair,
   VenueSummaryDTO,
 } from '@venu/shared-types';
@@ -25,14 +28,16 @@ export function createOnlyTicketsApi(client: VenuHttpClient) {
   return {
     auth: {
       register: (payload: RegisterPayload) =>
-        client.post<AuthUser>('/auth/register', payload),
+        client.post<AuthUser & { tokens?: TokenPair }>('/auth/register', payload),
       login: (payload: LoginPayload) =>
         client.post<{ user: AuthUser; tokens: TokenPair }>('/auth/login', payload),
       sendOtp: (payload: OTPSendPayload) =>
         client.post<{ verification_id: string; expires_in: number }>('/auth/otp/send', payload),
       verifyOtp: (payload: OTPVerifyPayload) =>
-        client.post<{ message?: string }>('/auth/otp/verify', payload),
+        client.post<{ verified: boolean; user?: AuthUser; tokens?: TokenPair }>('/auth/otp/verify', payload),
       me: () => client.get<AuthUser>('/auth/me'),
+      updateCity: (city: string) =>
+        client.put<{ id: string; name: string; slug: string }>('/auth/me/city', { city }),
       logout: () => client.post<void>('/auth/logout'),
     },
 
@@ -47,37 +52,70 @@ export function createOnlyTicketsApi(client: VenuHttpClient) {
     },
 
     events: {
-      list: (filters?: { city_id?: string; category?: string; page?: number; page_size?: number }) =>
-        client.get<EventSummaryDTO[]>('/events', filters),
-      featured: () => client.get<EventSummaryDTO[]>('/events/featured'),
-      upcoming: () => client.get<EventSummaryDTO[]>('/events/upcoming'),
+      list: (filters?: {
+        city_id?: string;
+        category?: string;
+        q?: string;
+        language?: string;
+        upcoming?: boolean;
+        sort?: 'date' | 'price' | 'name';
+        page?: number;
+        page_size?: number;
+      }) => client.get<EventSummaryDTO[]>('/events', filters),
+      featured: (city_id?: string) => client.get<EventSummaryDTO[]>('/events/featured', { city_id }),
+      upcoming: (city_id?: string) => client.get<EventSummaryDTO[]>('/events/upcoming', { city_id }),
       get: (idOrSlug: string) => client.get<EventDetailDTO>(`/events/${idOrSlug}`),
-      schedules: (eventId: string) => client.get<EventScheduleDTO[]>(`/events/${eventId}/schedules`),
+      schedules: (eventIdOrSlug: string) =>
+        client.get<EventScheduleDTO[]>(`/events/${eventIdOrSlug}/schedules`),
     },
 
     venues: {
+      list: () => client.get<VenueSummaryDTO[]>('/venues'),
       get: (venueIdOrSlug: string) => client.get<VenueSummaryDTO>(`/venues/${venueIdOrSlug}`),
+      sections: (venueIdOrSlug: string) =>
+        client.get<Array<{ id: string; name: string; section_code: string; section_type: string; capacity: number | null; display_order: number }>>(
+          `/venues/${venueIdOrSlug}/sections`,
+        ),
       seatMap: (scheduleId: string) => client.get<SeatMapDTO>(`/schedules/${scheduleId}/seat-map`),
     },
 
     bookings: {
       hold: (payload: HoldRequestPayload) => client.post<BookingHoldDTO>('/bookings/hold', payload),
+      applyPromo: (bookingId: string, promoCode: string) =>
+        client.post<BookingSummaryDTO>(`/bookings/${bookingId}/promo`, { promo_code: promoCode }),
+      tickets: (bookingId: string) => client.get<TicketDTO[]>(`/bookings/${bookingId}/tickets`),
       list: () => client.get<BookingSummaryDTO[]>('/bookings'),
-      get: (bookingId: string) => client.get<BookingSummaryDTO>(`/bookings/${bookingId}`),
+      get: (bookingIdOrRef: string) => client.get<BookingSummaryDTO>(`/bookings/${bookingIdOrRef}`),
     },
 
     payments: {
       createOrder: (bookingId: string, paymentMethod: PaymentMethodType = 'UPI') =>
-        client.post<PaymentOrderDTO>('/payments/create-order', undefined, {
+        client.post<PaymentOrderDTO>('/payments/create-order', {
           booking_id: bookingId,
           payment_method: paymentMethod,
         }),
       verify: (bookingId: string, paymentId: string, signature = '') =>
-        client.post<BookingSummaryDTO>('/payments/verify', undefined, {
+        client.post<PaymentVerifyDTO>('/payments/verify', {
           booking_id: bookingId,
           payment_id: paymentId,
           signature,
         }),
+    },
+
+    favorites: {
+      list: () => client.get<FavoriteItemDTO[]>('/favorites'),
+      add: (eventIdOrSlug: string) =>
+        client.post<{ event_id: string; slug: string; saved: boolean }>(
+          `/favorites/${eventIdOrSlug}`,
+        ),
+      remove: (eventIdOrSlug: string) =>
+        client.delete<{ event_id: string; slug: string; saved: boolean }>(
+          `/favorites/${eventIdOrSlug}`,
+        ),
+    },
+
+    tickets: {
+      get: (ticketCode: string) => client.get<TicketDTO>(`/tickets/${ticketCode}`),
     },
   };
 }

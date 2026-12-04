@@ -37,6 +37,15 @@ export interface EventSummaryDTO {
   currency: string;
   tags: string[] | null;
   created_at: string;
+  category_name?: string | null;
+  category_slug?: string | null;
+  venue_name?: string | null;
+  venue_slug?: string | null;
+  city_name?: string | null;
+  next_schedule_id?: string | null;
+  next_starts_at?: string | null;
+  booking_opens_at?: string | null;
+  is_upcoming?: boolean;
 }
 
 export interface EventDetailDTO extends EventSummaryDTO {

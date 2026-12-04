@@ -9,6 +9,7 @@ export interface AuthUser {
   status: 'ACTIVE' | 'SUSPENDED' | 'DELETED';
   is_phone_verified: boolean;
   created_at: string;
+  selected_city?: { id: string; name: string; slug: string } | null;
 }
 
 export interface TokenPair {
