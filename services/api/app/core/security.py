@@ -7,7 +7,7 @@ import secrets
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
-from argon2 import PasswordHasher
+from argon2 import PasswordHasher, Type
 from argon2.exceptions import VerificationError, VerifyMismatchError
 from jose import JWTError, jwt
 
@@ -20,7 +20,7 @@ _ph = PasswordHasher(
     parallelism=1,
     hash_len=32,
     salt_len=16,
-    type=2,  # argon2id
+    type=Type.ID,
 )
 
 
