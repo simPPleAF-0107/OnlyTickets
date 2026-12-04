@@ -1,54 +1,66 @@
 "use client";
 
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 import toast from "react-hot-toast";
 import Logo from "@/components/shared/Logo";
 import Button from "@/components/ui/Button";
 import { useCityStore } from "@/stores/cityStore";
+import { useAuthStore } from "@/stores/authStore";
+import { usePopularCities, useSearchCities } from "@/hooks/useApi";
 import { slugify } from "@/lib/utils";
 
-const POPULAR_CITIES = [
-  { name: "Mumbai", state: "Maharashtra", emoji: "🌊", gradient: "from-blue-500 to-indigo-600" },
-  { name: "Delhi NCR", state: "Delhi", emoji: "🏛️", gradient: "from-red-500 to-pink-600" },
-  { name: "Bengaluru", state: "Karnataka", emoji: "🌳", gradient: "from-green-500 to-emerald-600" },
-  { name: "Hyderabad", state: "Telangana", emoji: "🕌", gradient: "from-purple-500 to-violet-600" },
-  { name: "Chennai", state: "Tamil Nadu", emoji: "🏖️", gradient: "from-cyan-500 to-teal-600" },
-  { name: "Kolkata", state: "West Bengal", emoji: "🌉", gradient: "from-yellow-500 to-orange-600" },
-  { name: "Pune", state: "Maharashtra", emoji: "🏔️", gradient: "from-rose-500 to-red-600" },
-  { name: "Bhubaneswar", state: "Odisha", emoji: "🛕", gradient: "from-orange-500 to-amber-600" },
-  { name: "Ahmedabad", state: "Gujarat", emoji: "🏟️", gradient: "from-lime-500 to-green-600" },
-];
+const CITY_META: Record<string, { emoji: string; gradient: string }> = {
+  mumbai: { emoji: "🌊", gradient: "from-blue-500 to-indigo-600" },
+  delhi: { emoji: "🏛️", gradient: "from-red-500 to-pink-600" },
+  bengaluru: { emoji: "🌳", gradient: "from-green-500 to-emerald-600" },
+  hyderabad: { emoji: "🕌", gradient: "from-purple-500 to-violet-600" },
+  chennai: { emoji: "🏖️", gradient: "from-cyan-500 to-teal-600" },
+  kolkata: { emoji: "🌉", gradient: "from-yellow-500 to-orange-600" },
+  pune: { emoji: "🏔️", gradient: "from-rose-500 to-red-600" },
+  bhubaneswar: { emoji: "🛕", gradient: "from-orange-500 to-amber-600" },
+  ahmedabad: { emoji: "🏟️", gradient: "from-lime-500 to-green-600" },
+};
 
-const OTHER_CITIES = [
-  { name: "Cuttack", state: "Odisha" },
-  { name: "Puri", state: "Odisha" },
-  { name: "Jaipur", state: "Rajasthan" },
-  { name: "Kochi", state: "Kerala" },
-  { name: "Chandigarh", state: "Chandigarh" },
-  { name: "Goa", state: "Goa" },
-  { name: "Indore", state: "Madhya Pradesh" },
-  { name: "Lucknow", state: "Uttar Pradesh" },
-  { name: "Nagpur", state: "Maharashtra" },
-  { name: "Surat", state: "Gujarat" },
-  { name: "Visakhapatnam", state: "Andhra Pradesh" },
-  { name: "Guwahati", state: "Assam" },
+const FALLBACK_POPULAR = [
+  { id: "bhubaneswar", name: "Bhubaneswar", state: "Odisha", slug: "bhubaneswar" },
+  { id: "mumbai", name: "Mumbai", state: "Maharashtra", slug: "mumbai" },
+  { id: "delhi", name: "Delhi NCR", state: "Delhi", slug: "delhi" },
+  { id: "bengaluru", name: "Bengaluru", state: "Karnataka", slug: "bengaluru" },
+  { id: "hyderabad", name: "Hyderabad", state: "Telangana", slug: "hyderabad" },
+  { id: "chennai", name: "Chennai", state: "Tamil Nadu", slug: "chennai" },
+  { id: "kolkata", name: "Kolkata", state: "West Bengal", slug: "kolkata" },
+  { id: "pune", name: "Pune", state: "Maharashtra", slug: "pune" },
+  { id: "ahmedabad", name: "Ahmedabad", state: "Gujarat", slug: "ahmedabad" },
 ];
 
 export default function LocationPage() {
   const router = useRouter();
   const { setCity, setLocationPermission } = useCityStore();
+  const { updateCityPreference, isAuthenticated } = useAuthStore();
 
-  const [selectedCity, setSelectedCity] = useState<string | null>(null);
+  const { data: apiPopular } = usePopularCities();
+  const [selectedSlug, setSelectedSlug] = useState<string | null>(null);
+  const [selectedName, setSelectedName] = useState<string | null>(null);
   const [searchOpen, setSearchOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState("");
   const [detecting, setDetecting] = useState(false);
 
-  const matchingOtherCities = searchQuery.trim()
-    ? OTHER_CITIES.filter((c) =>
-        `${c.name} ${c.state}`.toLowerCase().includes(searchQuery.trim().toLowerCase()),
-      )
-    : OTHER_CITIES.slice(0, 6);
+  const { data: searchResults } = useSearchCities(searchQuery);
+
+  const popularCities = useMemo(() => {
+    const base = apiPopular && apiPopular.length > 0 ? apiPopular : FALLBACK_POPULAR;
+    return base.map((c) => ({
+      ...c,
+      emoji: CITY_META[c.slug]?.emoji ?? "📍",
+      gradient: CITY_META[c.slug]?.gradient ?? "from-accent-coral to-accent-blue",
+    }));
+  }, [apiPopular]);
+
+  const handleSelectCity = (slug: string, name: string) => {
+    setSelectedSlug(slug);
+    setSelectedName(name);
+  };
 
   const handleDetectLocation = () => {
     if (!navigator.geolocation) {
@@ -59,7 +71,7 @@ export default function LocationPage() {
     navigator.geolocation.getCurrentPosition(
       () => {
         setLocationPermission(true);
-        setSelectedCity("Bhubaneswar");
+        handleSelectCity("bhubaneswar", "Bhubaneswar");
         setDetecting(false);
         toast.success("Location detected: Bhubaneswar, Odisha");
       },
@@ -70,16 +82,18 @@ export default function LocationPage() {
     );
   };
 
-  const handleContinue = () => {
-    if (!selectedCity) return;
-    const popularMatch = POPULAR_CITIES.find((c) => c.name === selectedCity);
-    const slug = slugify(selectedCity);
+  const handleContinue = async () => {
+    if (!selectedSlug || !selectedName) return;
+    const popularMatch = popularCities.find((c) => c.slug === selectedSlug);
     setCity({
-      id: slug,
-      name: selectedCity,
-      slug,
+      id: popularMatch?.id ?? selectedSlug,
+      name: selectedName,
+      slug: selectedSlug,
       gradient: popularMatch?.gradient ?? "from-accent-coral to-accent-blue",
     });
+    if (isAuthenticated) {
+      await updateCityPreference(selectedSlug);
+    }
     router.push("/home");
   };
 
@@ -101,7 +115,6 @@ export default function LocationPage() {
           </p>
         </div>
 
-        {/* Auto-detect */}
         <button
           type="button"
           onClick={handleDetectLocation}
@@ -115,17 +128,16 @@ export default function LocationPage() {
           <span className="font-medium">{detecting ? "Detecting your city..." : "Detect my location"}</span>
         </button>
 
-        {/* City grid */}
         <div className="grid grid-cols-3 gap-3">
-          {POPULAR_CITIES.map((city) => (
+          {popularCities.map((city) => (
             <button
               type="button"
-              key={city.name}
-              onClick={() => setSelectedCity(city.name)}
+              key={city.slug}
+              onClick={() => handleSelectCity(city.slug, city.name)}
               className={`
                 relative flex flex-col items-center p-5 sm:p-6 rounded-2xl border transition-all duration-300 group
                 ${
-                  selectedCity === city.name
+                  selectedSlug === city.slug
                     ? "bg-accent-coral/10 border-accent-coral shadow-lg shadow-accent-coral/10"
                     : "bg-bg-surface border-border-subtle hover:border-border-default hover:-translate-y-0.5"
                 }
@@ -134,7 +146,7 @@ export default function LocationPage() {
               <span className="text-3xl mb-2 group-hover:scale-110 transition-transform">{city.emoji}</span>
               <span className="font-semibold text-sm font-[var(--font-display)]">{city.name}</span>
               <span className="text-xs text-text-tertiary mt-0.5">{city.state}</span>
-              {selectedCity === city.name && (
+              {selectedSlug === city.slug && (
                 <div className="absolute top-2 right-2 w-5 h-5 bg-accent-coral rounded-full flex items-center justify-center">
                   <svg className="w-3 h-3 text-white" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                     <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={3} d="M5 13l4 4L19 7" />
@@ -145,7 +157,6 @@ export default function LocationPage() {
           ))}
         </div>
 
-        {/* Other cities */}
         <button
           type="button"
           onClick={() => setSearchOpen(!searchOpen)}
@@ -158,45 +169,47 @@ export default function LocationPage() {
           <div className="mt-3 bg-bg-surface border border-border-subtle rounded-2xl p-4 space-y-3">
             <input
               type="text"
-              placeholder="Enter your city name..."
+              placeholder="Search for your city..."
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
               className="w-full bg-bg-primary border border-border-default rounded-xl px-4 py-3 text-text-primary placeholder:text-text-tertiary focus:outline-none focus:border-accent-blue"
               autoFocus
             />
-            <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
-              {matchingOtherCities.map((c) => (
+            {searchResults && searchResults.length > 0 ? (
+              <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
+                {searchResults.map((c) => (
+                  <button
+                    type="button"
+                    key={c.id}
+                    onClick={() => handleSelectCity(c.slug, c.name)}
+                    className={`p-3 rounded-xl text-left border text-sm transition-colors ${
+                      selectedSlug === c.slug
+                        ? "bg-accent-coral/10 border-accent-coral text-text-primary"
+                        : "bg-bg-primary border-border-subtle text-text-secondary hover:border-border-default"
+                    }`}
+                  >
+                    <p className="font-medium">{c.name}</p>
+                    <p className="text-xs text-text-tertiary">{c.state}</p>
+                  </button>
+                ))}
+              </div>
+            ) : (
+              searchQuery.trim().length >= 2 && (
                 <button
                   type="button"
-                  key={c.name}
-                  onClick={() => setSelectedCity(c.name)}
-                  className={`p-3 rounded-xl text-left border text-sm transition-colors ${
-                    selectedCity === c.name
-                      ? "bg-accent-coral/10 border-accent-coral text-text-primary"
-                      : "bg-bg-primary border-border-subtle text-text-secondary hover:border-border-default"
-                  }`}
-                >
-                  <p className="font-medium">{c.name}</p>
-                  <p className="text-xs text-text-tertiary">{c.state}</p>
-                </button>
-              ))}
-              {searchQuery.trim().length >= 2 && matchingOtherCities.length === 0 && (
-                <button
-                  type="button"
-                  onClick={() => setSelectedCity(searchQuery.trim())}
-                  className="col-span-full p-3 rounded-xl border border-accent-blue/30 bg-accent-blue/10 text-sm text-accent-blue text-left"
+                  onClick={() => handleSelectCity(slugify(searchQuery.trim()), searchQuery.trim())}
+                  className="w-full p-3 rounded-xl border border-accent-blue/30 bg-accent-blue/10 text-sm text-accent-blue text-left"
                 >
                   Select &ldquo;{searchQuery.trim()}&rdquo; as your city
                 </button>
-              )}
-            </div>
+              )
+            )}
           </div>
         )}
 
-        {/* Continue */}
         <div className="mt-8 text-center">
-          <Button size="lg" disabled={!selectedCity} onClick={handleContinue} className="min-w-[220px]">
-            Continue{selectedCity ? ` to ${selectedCity}` : ""}
+          <Button size="lg" disabled={!selectedSlug} onClick={handleContinue} className="min-w-[220px]">
+            Continue{selectedName ? ` to ${selectedName}` : ""}
             <svg className="w-5 h-5 ml-1" fill="none" stroke="currentColor" viewBox="0 0 24 24">
               <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M17 8l4 4m0 0l-4 4m4-4H3" />
             </svg>

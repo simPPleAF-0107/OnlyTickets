@@ -7,56 +7,14 @@ import Navbar from "@/components/layout/Navbar";
 import Footer from "@/components/layout/Footer";
 import Badge from "@/components/ui/Badge";
 import Button from "@/components/ui/Button";
-
-const UPCOMING_EVENTS = [
-  {
-    id: "up-1",
-    slug: "diljit-dosanjh",
-    title: "Diljit Dosanjh — Dil-Luminati India Tour",
-    category: "Concerts",
-    venue: "Kalinga Stadium, Bhubaneswar",
-    date: "March 15, 2027",
-    bookingOpens: "Opens Jan 10 · 12:00 PM",
-    price: "From ₹1,999",
-    image: "https://images.unsplash.com/photo-1514525253161-7a46d19cd819?w=900&h=540&fit=crop",
-  },
-  {
-    id: "up-2",
-    slug: "ipl-2027",
-    title: "IPL 2027: Opening Encounter",
-    category: "Sports",
-    venue: "Barabati Stadium, Cuttack",
-    date: "March 22, 2027",
-    bookingOpens: "Opens Feb 1 · 10:00 AM",
-    price: "From ₹900",
-    image: "https://images.unsplash.com/photo-1531415074968-036ba1b575da?w=900&h=540&fit=crop",
-  },
-  {
-    id: "up-3",
-    slug: "comic-con",
-    title: "Comic Con Bhubaneswar 2027",
-    category: "Events",
-    venue: "IDCO Exhibition Ground",
-    date: "April 5, 2027",
-    bookingOpens: "Opens Feb 15 · 11:00 AM",
-    price: "From ₹799",
-    image: "https://images.unsplash.com/photo-1612036782180-6f0b6cd846fe?w=900&h=540&fit=crop",
-  },
-  {
-    id: "up-4",
-    slug: "odyssey-symphony-gala",
-    title: "Royal Symphony & Classical Gala",
-    category: "Theatre",
-    venue: "Rabindra Mandap",
-    date: "April 18, 2027",
-    bookingOpens: "Opens Mar 1 · 6:00 PM",
-    price: "From ₹1,200",
-    image: "https://images.unsplash.com/photo-1507676184212-d03ab07a01bf?w=900&h=540&fit=crop",
-  },
-];
+import Skeleton from "@/components/ui/Skeleton";
+import { useCityStore } from "@/stores/cityStore";
+import { useUpcomingEvents } from "@/hooks/useApi";
 
 export default function UpcomingPage() {
   const [remindedIds, setRemindedIds] = useState<string[]>([]);
+  const selectedCity = useCityStore((s) => s.selectedCity);
+  const { data: upcomingEvents, isLoading } = useUpcomingEvents(selectedCity?.slug);
 
   const toggleReminder = (id: string, title: string) => {
     setRemindedIds((prev) => {
@@ -68,6 +26,8 @@ export default function UpcomingPage() {
       return [...prev, id];
     });
   };
+
+  const list = upcomingEvents ?? [];
 
   return (
     <main className="min-h-screen bg-bg-primary">
@@ -84,52 +44,72 @@ export default function UpcomingPage() {
       </section>
 
       <section className="px-4 max-w-7xl mx-auto pb-20">
-        <div className="grid md:grid-cols-2 gap-6">
-          {UPCOMING_EVENTS.map((ev) => {
-            const reminded = remindedIds.includes(ev.id);
-            return (
-              <div
-                key={ev.id}
-                className="bg-bg-surface border border-border-subtle rounded-2xl overflow-hidden hover:border-border-default transition-all"
-              >
-                <div className="relative h-56 overflow-hidden">
-                  <img src={ev.image} alt={ev.title} className="w-full h-full object-cover" />
-                  <div className="absolute inset-0 bg-gradient-to-t from-bg-surface via-bg-surface/30 to-transparent" />
-                  <div className="absolute top-4 left-4">
-                    <Badge variant="blue">{ev.category}</Badge>
-                  </div>
-                </div>
+        {isLoading ? (
+          <div className="grid md:grid-cols-2 gap-6">
+            {[1, 2].map((i) => (
+              <Skeleton key={i} className="h-80 w-full rounded-2xl" />
+            ))}
+          </div>
+        ) : (
+          <div className="grid md:grid-cols-2 gap-6">
+            {list.map((ev) => {
+              const reminded = remindedIds.includes(ev.id);
+              const priceInr = ev.min_price_minor ? Math.round(ev.min_price_minor / 100) : 800;
+              const opensLabel = ev.booking_opens_at
+                ? `Opens ${new Date(ev.booking_opens_at).toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric" })}`
+                : "Opening soon";
+              const dateLabel = ev.next_starts_at
+                ? new Date(ev.next_starts_at).toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric" })
+                : "TBA";
 
-                <div className="p-6">
-                  <p className="text-xs font-semibold text-accent-blue">{ev.bookingOpens}</p>
-                  <Link href={`/events/${ev.slug}`}>
-                    <h2 className="mt-1.5 text-xl font-bold font-[var(--font-display)] hover:text-accent-coral transition-colors">
-                      {ev.title}
-                    </h2>
-                  </Link>
-                  <p className="text-sm text-text-secondary mt-2">
-                    {ev.venue} · {ev.date}
-                  </p>
-                  <div className="mt-5 flex items-center justify-between gap-3">
-                    <span className="font-bold text-accent-coral">{ev.price}</span>
-                    <div className="flex gap-2">
-                      <Link href={`/events/${ev.slug}`}>
-                        <Button size="sm" variant="outline">Details</Button>
-                      </Link>
-                      <Button
-                        size="sm"
-                        variant={reminded ? "secondary" : "primary"}
-                        onClick={() => toggleReminder(ev.id, ev.title)}
-                      >
-                        {reminded ? "🔔 Reminder Set" : "Notify Me"}
-                      </Button>
+              return (
+                <div
+                  key={ev.id}
+                  className="bg-bg-surface border border-border-subtle rounded-2xl overflow-hidden hover:border-border-default transition-all"
+                >
+                  <div className="relative h-56 overflow-hidden">
+                    <img
+                      src={ev.cover_image_url || "https://images.unsplash.com/photo-1514525253161-7a46d19cd819?w=900"}
+                      alt={ev.title}
+                      className="w-full h-full object-cover"
+                    />
+                    <div className="absolute inset-0 bg-gradient-to-t from-bg-surface via-bg-surface/30 to-transparent" />
+                    <div className="absolute top-4 left-4">
+                      <Badge variant="blue">{ev.category_name || "Event"}</Badge>
+                    </div>
+                  </div>
+
+                  <div className="p-6">
+                    <p className="text-xs font-semibold text-accent-blue">{opensLabel}</p>
+                    <Link href={`/events/${ev.slug}`}>
+                      <h2 className="mt-1.5 text-xl font-bold font-[var(--font-display)] hover:text-accent-coral transition-colors">
+                        {ev.title}
+                      </h2>
+                    </Link>
+                    <p className="text-sm text-text-secondary mt-2">
+                      {ev.venue_name || "VENU Cinema"} · {dateLabel}
+                    </p>
+                    <div className="mt-5 flex items-center justify-between gap-3">
+                      <span className="font-bold text-accent-coral">From ₹{priceInr.toLocaleString("en-IN")}</span>
+                      <div className="flex gap-2">
+                        <Link href={`/events/${ev.slug}`}>
+                          <Button size="sm" variant="outline">Details</Button>
+                        </Link>
+                        <Button
+                          size="sm"
+                          variant={reminded ? "secondary" : "primary"}
+                          onClick={() => toggleReminder(ev.id, ev.title)}
+                        >
+                          {reminded ? "🔔 Reminder Set" : "Notify Me"}
+                        </Button>
+                      </div>
                     </div>
                   </div>
                 </div>
-              </div>
-            );
-          })}
-        </div>
+              );
+            })}
+          </div>
+        )}
       </section>
 
       <Footer />
