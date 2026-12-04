@@ -1,7 +1,6 @@
 "use client";
 
 import { useEffect, useMemo, useRef } from "react";
-import { Html } from "@react-three/drei";
 import toast from "react-hot-toast";
 import * as THREE from "three";
 import type { SeatData } from "./types";
@@ -84,11 +83,6 @@ export default function SeatInstances({
     if (backrestMesh.instanceColor) backrestMesh.instanceColor.needsUpdate = true;
   }, [seats, focusedSeatId, selectedSeatIds, hoveredSeatId, tempObject, backOffset, backPos, quat, euler, tempColor]);
 
-  const hoveredSeat = useMemo(
-    () => (hoveredSeatId ? seats.find((s) => s.id === hoveredSeatId) ?? null : null),
-    [seats, hoveredSeatId],
-  );
-
   const handlePointerMove = (e: { stopPropagation: () => void; instanceId?: number }) => {
     e.stopPropagation();
     const idx = e.instanceId;
@@ -147,19 +141,6 @@ export default function SeatInstances({
         <boxGeometry args={[0.42, 0.36, 0.1]} />
         <meshStandardMaterial roughness={0.45} metalness={0.25} />
       </instancedMesh>
-
-      {hoveredSeat && (
-        <Html position={[hoveredSeat.position[0], hoveredSeat.position[1] + 0.72, hoveredSeat.position[2]]} center>
-          <div className="glass-strong px-2.5 py-1 rounded-lg text-[11px] whitespace-nowrap pointer-events-none shadow-lg border border-white/10">
-            <span className="font-semibold text-white">
-              {hoveredSeat.sectionName} · {hoveredSeat.row}{hoveredSeat.number}
-            </span>
-            <span className="text-accent-coral ml-1.5 font-bold">
-              ₹{hoveredSeat.price.toLocaleString("en-IN")}
-            </span>
-          </div>
-        </Html>
-      )}
     </>
   );
 }

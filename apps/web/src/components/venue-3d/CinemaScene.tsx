@@ -1,7 +1,5 @@
 "use client";
 
-import { Html } from "@react-three/drei";
-
 function CinemaStage() {
   return (
     <group position={[0, 0.5, -9]}>
@@ -21,11 +19,6 @@ function CinemaStage() {
         <boxGeometry args={[13.6, 0.06, 0.08]} />
         <meshStandardMaterial color="#FF6542" emissive="#FF6542" emissiveIntensity={1.5} />
       </mesh>
-      <Html position={[0, 2.5, 0.2]} center>
-        <div className="text-white/40 text-xs font-bold tracking-[0.35em] select-none pointer-events-none">
-          STAGE / SCREEN
-        </div>
-      </Html>
     </group>
   );
 }

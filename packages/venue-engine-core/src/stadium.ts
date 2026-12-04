@@ -324,7 +324,9 @@ export function getStadiumArchitectureMetrics(
     stadiumRadius: Number(stadiumOuter.toFixed(2)),
     stageRadius: cfg.stageRadius,
     catwalkLength: cfg.mode === 'CONCERT' ? cfg.catwalkLength : 0,
-    roofInnerRadius: cfg.openAir ? Number((stadiumOuter * 0.66).toFixed(2)) : Number((stadiumOuter * 0.42).toFixed(2)),
+    roofInnerRadius: cfg.openAir
+      ? Number((stadiumOuter * 0.86).toFixed(2))
+      : Number((stadiumOuter * 0.72).toFixed(2)),
     roofOuterRadius: Number((stadiumOuter + 1.8).toFixed(2)),
     roofHeight: Number((prevTopY + 6.5).toFixed(2)),
     aisleWidth: cfg.aisleWidth,

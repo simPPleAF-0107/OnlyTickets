@@ -25,6 +25,7 @@ import SeatInstances from "@/components/venue-3d/SeatInstances";
 import CameraController from "@/components/venue-3d/CameraController";
 import { toSeatCategory, type CameraMode, type CameraPresetPose, type SeatData } from "@/components/venue-3d/types";
 import { useSeatMap } from "@/hooks/useApi";
+import { useSeatSync, type SeatSyncEventName } from "@/hooks/useSeatSync";
 import { useAuthStore } from "@/stores/authStore";
 import { useBookingStore } from "@/stores/bookingStore";
 import { useVenueStore } from "@/stores/venueStore";
@@ -253,6 +254,39 @@ function VenueViewerContent() {
   const [transitionKey, setTransitionKey] = useState(0);
   const [liveFps, setLiveFps] = useState<number | null>(null);
 
+  const hoveredSeat = useMemo(
+    () => (hoveredSeatId ? seats.find((s) => s.id === hoveredSeatId) ?? null : null),
+    [seats, hoveredSeatId],
+  );
+
+  const { connectionState } = useSeatSync({
+    routeScheduleId,
+    canonicalScheduleId: liveSeatMap?.schedule_id,
+    enabled: isLiveFromApi,
+    onSeatsChanged: useCallback((event: SeatSyncEventName, changedIds: string[]) => {
+      if (event === "SEAT_HELD" || event === "SEAT_SOLD") {
+        const changedSet = new Set(changedIds);
+        setSelectedSeats((prev) => {
+          const filtered = prev.filter((s) => !changedSet.has(s.id));
+          if (filtered.length < prev.length) {
+            toast.error("One or more seats in your selection were just claimed by another fan.");
+          }
+          return filtered;
+        });
+        setFocusedSeat((prev) =>
+          prev && changedSet.has(prev.id)
+            ? { ...prev, status: event === "SEAT_HELD" ? "HELD" : "SOLD" }
+            : prev,
+        );
+      } else if (event === "SEAT_RELEASED") {
+        const changedSet = new Set(changedIds);
+        setFocusedSeat((prev) =>
+          prev && changedSet.has(prev.id) ? { ...prev, status: "AVAILABLE" } : prev,
+        );
+      }
+    }, []),
+  });
+
   const presetItems = isStadium ? STADIUM_PRESET_ITEMS : CINEMA_PRESET_ITEMS;
 
   const currentPreset = useMemo(() => {
@@ -469,6 +503,18 @@ function VenueViewerContent() {
               >
                 {isLiveFromApi ? "Live DB" : seatMapError ? "Offline Preview" : "Loading..."}
               </span>
+              {isLiveFromApi && (
+                <span
+                  data-testid="ws-sync-badge"
+                  className={`hidden sm:inline-flex items-center gap-1 text-[10px] px-2 py-0.5 rounded-full font-semibold ${
+                    connectionState === "live"
+                      ? "bg-emerald-500/15 text-emerald-300"
+                      : "bg-amber-500/15 text-amber-300"
+                  }`}
+                >
+                  ● {connectionState === "live" ? "Live Sync" : connectionState === "reconnecting" ? "Syncing..." : "Connecting"}
+                </span>
+              )}
               {isStadium && (
                 <button
                   data-testid="toggle-open-air"
@@ -535,7 +581,7 @@ function VenueViewerContent() {
       <div className="flex-1 flex relative min-h-0">
         {/* 3D Canvas */}
         <div className="flex-1 relative">
-          <Canvas shadows dpr={[1, 2]}>
+          <Canvas shadows dpr={[1, 1.5]}>
             <PerspectiveCamera
               makeDefault
               position={initialCameraPos}
@@ -564,6 +610,17 @@ function VenueViewerContent() {
               onSeatHover={setHoveredSeatId}
             />
           </Canvas>
+
+          {hoveredSeat && (
+            <div className="pointer-events-none absolute top-4 left-1/2 -translate-x-1/2 glass-strong px-3 py-1.5 rounded-xl text-xs whitespace-nowrap shadow-lg border border-white/10">
+              <span className="font-semibold text-white">
+                {hoveredSeat.sectionName} · {hoveredSeat.row}{hoveredSeat.number}
+              </span>
+              <span className="text-accent-coral ml-2 font-bold">
+                ₹{hoveredSeat.price.toLocaleString("en-IN")}
+              </span>
+            </div>
+          )}
 
           {cameraMode === "POV" && focusedSeat && (
             <div className="absolute top-4 left-4 glass-strong rounded-xl px-4 py-3 border border-accent-coral/30">

@@ -41,14 +41,14 @@ export const SECTION_FOCUS_POSES: Record<string, CameraPose> = {
 };
 
 export const STADIUM_CAMERA_PRESETS: Record<string, CameraPose> = {
-  OVERVIEW: { position: { x: 0, y: 28, z: 36 }, target: { x: 0, y: 2.5, z: 0 }, fov: 56 },
-  TOP_VIEW: { position: { x: 0, y: 54, z: 0.01 }, target: { x: 0, y: 0, z: 0 }, fov: 54 },
-  CENTRAL_STAGE: { position: { x: 8.5, y: 7.5, z: 9.5 }, target: { x: 0, y: 2.2, z: 0 }, fov: 55 },
-  VIP_PIT: { position: { x: 0, y: 5.2, z: 11.5 }, target: { x: 0, y: 2.0, z: 0 }, fov: 58 },
-  LOWER_BOWL: { position: { x: 14, y: 8.5, z: 16 }, target: { x: 0, y: 2.0, z: 0 }, fov: 56 },
-  MIDDLE_BOWL: { position: { x: 18, y: 13.5, z: 20 }, target: { x: 0, y: 2.5, z: 0 }, fov: 56 },
-  UPPER_BOWL: { position: { x: 22, y: 19.0, z: 24 }, target: { x: 0, y: 3.0, z: 0 }, fov: 58 },
-  OPEN_AIR: { position: { x: -24, y: 22, z: 26 }, target: { x: 0, y: 3.5, z: 0 }, fov: 58 },
+  OVERVIEW: { position: { x: 0, y: 34, z: 32 }, target: { x: 0, y: 2.2, z: 0 }, fov: 56 },
+  TOP_VIEW: { position: { x: 0, y: 58, z: 0.01 }, target: { x: 0, y: 0, z: 0 }, fov: 54 },
+  CENTRAL_STAGE: { position: { x: 8.5, y: 7.2, z: 10.5 }, target: { x: 0, y: 2.0, z: 0 }, fov: 55 },
+  VIP_PIT: { position: { x: 5.5, y: 5.4, z: 11.2 }, target: { x: 0, y: 1.8, z: 0 }, fov: 58 },
+  LOWER_BOWL: { position: { x: 14, y: 9.2, z: 16 }, target: { x: 0, y: 2.0, z: 0 }, fov: 56 },
+  MIDDLE_BOWL: { position: { x: 18, y: 14.5, z: 20 }, target: { x: 0, y: 2.5, z: 0 }, fov: 56 },
+  UPPER_BOWL: { position: { x: 21, y: 21.5, z: 23 }, target: { x: 0, y: 3.0, z: 0 }, fov: 58 },
+  OPEN_AIR: { position: { x: -24, y: 30, z: 28 }, target: { x: 0, y: 3.0, z: 0 }, fov: 58 },
 };
 
 /** Compute eye-level first-person POV pose for any seat transform. */

@@ -1,6 +1,5 @@
 "use client";
 
-import { Html } from "@react-three/drei";
 import type { StadiumStageMode } from "@venu/venue-engine-core";
 
 interface StageGeometryProps {
@@ -74,11 +73,6 @@ export default function StageGeometry({
             <boxGeometry args={[8.4, 3.6, 0.22]} />
             <meshStandardMaterial color="#111827" emissive="#2563eb" emissiveIntensity={1.0} roughness={0.35} />
           </mesh>
-          <Html position={[0, 2.7, -1.0]} center distanceFactor={28}>
-            <div className="px-3 py-1 rounded-full bg-black/70 border border-white/20 text-[10px] font-bold tracking-[0.28em] text-white/90 select-none pointer-events-none whitespace-nowrap">
-              OPEN-AIR ARENA STAGE
-            </div>
-          </Html>
         </group>
       </group>
     );
@@ -179,11 +173,6 @@ export default function StageGeometry({
           <torusGeometry args={[stageRadius * 0.72, 0.09, 10, 32]} />
           <meshStandardMaterial color="#FF6542" emissive="#FF6542" emissiveIntensity={1.1} />
         </mesh>
-        <Html position={[0, 0, stageRadius * 0.78]} center distanceFactor={28}>
-          <div className="px-3 py-1 rounded-full bg-black/75 border border-accent-coral/40 text-[10px] font-bold tracking-[0.26em] text-white select-none pointer-events-none whitespace-nowrap">
-            360° MAIN STAGE
-          </div>
-        </Html>
       </group>
     </group>
   );

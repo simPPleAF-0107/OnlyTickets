@@ -67,7 +67,7 @@ export default function SeatingTier({
         return (
           <group key={`${deck.code}-${sector.code}`}>
             {/* Concrete stepped bowl wedge */}
-            <mesh receiveShadow castShadow>
+            <mesh receiveShadow>
               <latheGeometry args={[profilePoints, 16, phiStart, phiLength]} />
               <meshStandardMaterial
                 color={deckColor}

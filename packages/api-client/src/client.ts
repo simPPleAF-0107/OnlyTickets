@@ -30,7 +30,8 @@ export class VenuHttpClient {
     this.baseUrl = config.baseUrl.replace(/\/+$/, '');
     this.getToken = config.getToken;
     this.onUnauthorized = config.onUnauthorized;
-    this.fetcher = config.fetcher ?? fetch;
+    // Wrap global fetch in an arrow function to preserve Window/global binding in browsers
+    this.fetcher = config.fetcher ?? ((input, init) => fetch(input, init));
   }
 
   private buildUrl(path: string, params?: QueryParams): string {
