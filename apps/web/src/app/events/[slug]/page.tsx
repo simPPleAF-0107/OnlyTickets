@@ -1,40 +1,50 @@
 "use client";
 
+import { Suspense, useMemo } from "react";
+import { useParams } from "next/navigation";
 import Link from "next/link";
+import toast from "react-hot-toast";
 import Navbar from "@/components/layout/Navbar";
 import Footer from "@/components/layout/Footer";
 import Badge from "@/components/ui/Badge";
 import Button from "@/components/ui/Button";
+import { findEventBySlugOrId } from "@/lib/catalog";
+import { useFavoritesStore } from "@/stores/favoritesStore";
 
-const EVENT = {
-  title: "AR Rahman — Infinite Love Tour",
-  category: "Concert",
-  venue: "Kalinga Stadium",
-  city: "Bhubaneswar",
-  date: "December 15, 2026",
-  time: "7:00 PM IST",
-  duration: "3 hours",
-  ageLimit: "All ages",
-  language: "Tamil, Hindi, English",
-  description: `Experience the magic of AR Rahman live! The Oscar-winning maestro brings his Infinite Love Tour to Bhubaneswar for one unforgettable night. From "Jai Ho" to "Roja" to "Kun Faya Kun", hear the songs that defined a generation, performed live with a full orchestra and state-of-the-art production.\n\nThis is more than a concert — it's a sensory journey through decades of musical brilliance. With stunning visuals, immersive sound design, and Rahman's signature energy, this is the must-attend event of the year.`,
-  image: "https://images.unsplash.com/photo-1540039155733-5bb30b53aa14?w=1400&h=700&fit=crop",
-  priceRange: "₹800 — ₹5,000",
-  organizer: "Live Nation India",
-  schedules: [
-    { id: "sched-1", date: "Dec 15, 2026", time: "7:00 PM", status: "LIVE" },
-    { id: "sched-2", date: "Dec 16, 2026", time: "7:00 PM", status: "COMING_SOON" },
-  ],
-  tags: ["AR Rahman", "Concert", "Live Music", "Bollywood", "Tamil"],
-};
+function EventDetailContent() {
+  const params = useParams();
+  const slug = (params?.slug as string) || "ar-rahman-live";
+  const event = useMemo(() => findEventBySlugOrId(slug), [slug]);
 
-export default function EventDetailPage() {
+  const { isSaved, toggleFavorite } = useFavoritesStore();
+  const saved = isSaved(event.slug);
+
+  const primaryLiveSchedule = event.schedules.find((s) => s.status === "LIVE") ?? event.schedules[0];
+
+  const handleSave = () => {
+    const nowSaved = toggleFavorite(event.slug);
+    toast.success(nowSaved ? `Saved "${event.title}"` : "Removed from saved events");
+  };
+
+  const handleShare = async () => {
+    const url = typeof window !== "undefined" ? window.location.href : "";
+    try {
+      if (navigator.share) {
+        await navigator.share({ title: event.title, url });
+      } else if (navigator.clipboard) {
+        await navigator.clipboard.writeText(url);
+        toast.success("Event link copied to clipboard");
+      }
+    } catch {
+      toast.success("Share link ready");
+    }
+  };
+
   return (
-    <main className="min-h-screen bg-bg-primary">
-      <Navbar />
-
+    <>
       {/* Hero Cover */}
       <div className="relative h-[50vh] sm:h-[60vh] overflow-hidden">
-        <img src={EVENT.image} alt={EVENT.title} className="w-full h-full object-cover" />
+        <img src={event.image} alt={event.title} className="w-full h-full object-cover" />
         <div className="absolute inset-0 bg-gradient-to-t from-bg-primary via-bg-primary/60 to-bg-primary/20" />
       </div>
 
@@ -43,20 +53,20 @@ export default function EventDetailPage() {
         <div className="grid lg:grid-cols-3 gap-8">
           {/* Main info */}
           <div className="lg:col-span-2">
-            <Badge variant="coral" size="md">{EVENT.category}</Badge>
+            <Badge variant="coral" size="md">{event.category}</Badge>
             <h1 className="mt-4 text-3xl sm:text-4xl lg:text-5xl font-extrabold font-[var(--font-display)] leading-tight">
-              {EVENT.title}
+              {event.title}
             </h1>
 
             {/* Meta */}
             <div className="mt-6 grid sm:grid-cols-2 gap-4">
               {[
-                { icon: "📍", label: "Venue", value: `${EVENT.venue}, ${EVENT.city}` },
-                { icon: "📅", label: "Date", value: EVENT.date },
-                { icon: "🕖", label: "Time", value: EVENT.time },
-                { icon: "⏱️", label: "Duration", value: EVENT.duration },
-                { icon: "🗣️", label: "Language", value: EVENT.language },
-                { icon: "👤", label: "Age", value: EVENT.ageLimit },
+                { icon: "📍", label: "Venue", value: `${event.venue}, ${event.city}` },
+                { icon: "📅", label: "Date", value: event.date },
+                { icon: "🕖", label: "Time", value: event.time },
+                { icon: "⏱️", label: "Duration", value: event.duration },
+                { icon: "🗣️", label: "Language", value: event.language },
+                { icon: "👤", label: "Age", value: event.ageLimit },
               ].map((item) => (
                 <div key={item.label} className="flex items-center gap-3 p-3 bg-bg-surface rounded-xl border border-border-subtle">
                   <span className="text-lg">{item.icon}</span>
@@ -72,13 +82,13 @@ export default function EventDetailPage() {
             <div className="mt-8">
               <h2 className="text-xl font-bold font-[var(--font-display)] mb-4">About this event</h2>
               <div className="prose prose-invert prose-sm max-w-none text-text-secondary leading-relaxed whitespace-pre-line">
-                {EVENT.description}
+                {event.description}
               </div>
             </div>
 
             {/* Tags */}
             <div className="mt-6 flex flex-wrap gap-2">
-              {EVENT.tags.map((tag) => (
+              {event.tags.map((tag) => (
                 <span key={tag} className="px-3 py-1.5 bg-white/5 border border-border-subtle rounded-lg text-xs text-text-tertiary">
                   {tag}
                 </span>
@@ -89,7 +99,7 @@ export default function EventDetailPage() {
             <div className="mt-10">
               <h2 className="text-xl font-bold font-[var(--font-display)] mb-4">Available Dates</h2>
               <div className="space-y-3">
-                {EVENT.schedules.map((sched) => (
+                {event.schedules.map((sched) => (
                   <div key={sched.id} className="flex items-center justify-between p-4 bg-bg-surface border border-border-subtle rounded-xl hover:border-border-default transition-colors">
                     <div className="flex items-center gap-4">
                       <div className="text-center">
@@ -123,7 +133,7 @@ export default function EventDetailPage() {
             <div className="sticky top-24 bg-bg-surface border border-border-subtle rounded-2xl p-6">
               <p className="text-sm text-text-tertiary">Starting from</p>
               <p className="text-3xl font-extrabold font-[var(--font-display)] mt-1 gradient-text">
-                {EVENT.priceRange}
+                {event.priceRange}
               </p>
 
               <div className="mt-5 p-4 bg-accent-blue/10 border border-accent-blue/20 rounded-xl">
@@ -136,19 +146,35 @@ export default function EventDetailPage() {
                 </div>
               </div>
 
-              <Link href="/schedules/sched-1/venue" className="block mt-5">
+              <Link href={`/schedules/${primaryLiveSchedule?.id ?? "sched-1"}/venue`} className="block mt-5">
                 <Button fullWidth size="lg">
                   Book Tickets →
                 </Button>
               </Link>
 
               <div className="mt-5 flex gap-2">
-                <button className="flex-1 flex items-center justify-center gap-2 py-2.5 bg-white/5 border border-border-subtle rounded-xl text-sm text-text-secondary hover:text-text-primary hover:bg-white/10 transition-colors">
-                  <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4.318 6.318a4.5 4.5 0 000 6.364L12 20.364l7.682-7.682a4.5 4.5 0 00-6.364-6.364L12 7.636l-1.318-1.318a4.5 4.5 0 00-6.364 0z" /></svg>
-                  Save
+                <button
+                  type="button"
+                  onClick={handleSave}
+                  className={`flex-1 flex items-center justify-center gap-2 py-2.5 border rounded-xl text-sm transition-colors ${
+                    saved
+                      ? "bg-accent-coral/15 border-accent-coral/40 text-accent-coral"
+                      : "bg-white/5 border-border-subtle text-text-secondary hover:text-text-primary hover:bg-white/10"
+                  }`}
+                >
+                  <svg className="w-4 h-4" fill={saved ? "currentColor" : "none"} stroke="currentColor" viewBox="0 0 24 24">
+                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4.318 6.318a4.5 4.5 0 000 6.364L12 20.364l7.682-7.682a4.5 4.5 0 00-6.364-6.364L12 7.636l-1.318-1.318a4.5 4.5 0 00-6.364 0z" />
+                  </svg>
+                  {saved ? "Saved" : "Save"}
                 </button>
-                <button className="flex-1 flex items-center justify-center gap-2 py-2.5 bg-white/5 border border-border-subtle rounded-xl text-sm text-text-secondary hover:text-text-primary hover:bg-white/10 transition-colors">
-                  <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M8.684 13.342C8.886 12.938 9 12.482 9 12c0-.482-.114-.938-.316-1.342m0 2.684a3 3 0 110-2.684m0 2.684l6.632 3.316m-6.632-6l6.632-3.316m0 0a3 3 0 105.367-2.684 3 3 0 00-5.367 2.684zm0 9.316a3 3 0 105.368 2.684 3 3 0 00-5.368-2.684z" /></svg>
+                <button
+                  type="button"
+                  onClick={handleShare}
+                  className="flex-1 flex items-center justify-center gap-2 py-2.5 bg-white/5 border border-border-subtle rounded-xl text-sm text-text-secondary hover:text-text-primary hover:bg-white/10 transition-colors"
+                >
+                  <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M8.684 13.342C8.886 12.938 9 12.482 9 12c0-.482-.114-.938-.316-1.342m0 2.684a3 3 0 110-2.684m0 2.684l6.632 3.316m-6.632-6l6.632-3.316m0 0a3 3 0 105.367-2.684 3 3 0 00-5.367 2.684zm0 9.316a3 3 0 105.368 2.684 3 3 0 00-5.368-2.684z" />
+                  </svg>
                   Share
                 </button>
               </div>
@@ -156,7 +182,7 @@ export default function EventDetailPage() {
               {/* Organizer */}
               <div className="mt-6 pt-5 border-t border-border-subtle">
                 <p className="text-xs text-text-tertiary">Organized by</p>
-                <p className="text-sm font-medium mt-1">{EVENT.organizer}</p>
+                <p className="text-sm font-medium mt-1">{event.organizer}</p>
               </div>
 
               {/* Policies */}
@@ -169,7 +195,17 @@ export default function EventDetailPage() {
           </div>
         </div>
       </div>
+    </>
+  );
+}
 
+export default function EventDetailPage() {
+  return (
+    <main className="min-h-screen bg-bg-primary">
+      <Navbar />
+      <Suspense fallback={<div className="min-h-screen bg-bg-primary" />}>
+        <EventDetailContent />
+      </Suspense>
       <Footer />
     </main>
   );
