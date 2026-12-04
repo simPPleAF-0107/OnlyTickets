@@ -20,6 +20,7 @@ from app.core.security import (
     verify_password,
 )
 from app.modules.auth.models import OTPVerification, User, UserPreference
+from app.modules.notifications.service import NotificationService
 
 
 class AuthService:
@@ -27,6 +28,7 @@ class AuthService:
 
     def __init__(self, db: AsyncSession):
         self.db = db
+        self.notifications = NotificationService()
 
     async def register(
         self,
@@ -90,11 +92,8 @@ class AuthService:
         self.db.add(otp_record)
         await self.db.flush()
 
-        # In development, log OTP to console
-        if settings.ENVIRONMENT.value == "development":
-            print(f"\n{'='*40}")
-            print(f"  OTP for {phone_number}: {otp}")
-            print(f"{'='*40}\n")
+        # Dispatch OTP through notification service (console in dev)
+        await self.notifications.send_otp_sms(phone_number, otp, purpose)
 
         return otp_record
 
