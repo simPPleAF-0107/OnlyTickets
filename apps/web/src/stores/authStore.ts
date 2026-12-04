@@ -1,22 +1,14 @@
 // ═══════════════════════════════════════════════════════════════════
-// VENU — Auth Store (Zustand)
+// OnlyTickets (VENU) — Auth Store (Zustand)
 // ═══════════════════════════════════════════════════════════════════
 
 import { create } from "zustand";
 import { persist } from "zustand/middleware";
+import type { AuthUser } from "@venu/shared-types";
 import type { User } from "@/types";
-import api, { setAccessToken, getAccessToken } from "@/lib/api";
+import { venuApi, setAccessToken, getAccessToken } from "@/lib/api";
 
-interface ApiUser {
-  id: string;
-  full_name: string;
-  email: string | null;
-  phone_number: string | null;
-  avatar_url: string | null;
-  is_phone_verified?: boolean;
-}
-
-function mapApiUser(raw: ApiUser): User {
+function mapApiUser(raw: AuthUser): User {
   return {
     id: raw.id,
     name: raw.full_name,
@@ -34,7 +26,6 @@ interface AuthState {
   pendingPhone: string | null;
   pendingVerificationId: string | null;
 
-  // Actions
   login: (email: string, password: string) => Promise<void>;
   register: (data: {
     fullName: string;
@@ -45,6 +36,7 @@ interface AuthState {
   sendOtp: (phoneNumber: string, purpose?: "REGISTRATION" | "LOGIN" | "RESET") => Promise<string>;
   verifyOtp: (verificationId: string, otp: string) => Promise<void>;
   fetchUser: () => Promise<void>;
+  updateCityPreference: (citySlugOrId: string) => Promise<void>;
   logout: () => void;
   setUser: (user: User) => void;
   setDemoSession: (user: User, phoneVerified?: boolean) => void;
@@ -53,7 +45,7 @@ interface AuthState {
 
 export const useAuthStore = create<AuthState>()(
   persist(
-    (set) => ({
+    (set, get) => ({
       user: null,
       isAuthenticated: false,
       isLoading: false,
@@ -64,16 +56,14 @@ export const useAuthStore = create<AuthState>()(
       login: async (email, password) => {
         set({ isLoading: true });
         try {
-          const res = await api.post<{
-            user: ApiUser;
-            tokens: { access_token: string; refresh_token: string; expires_in: number };
-          }>("/auth/login", { email, password });
+          const res = await venuApi.auth.login({ email, password });
           if (res.data) {
             setAccessToken(res.data.tokens.access_token);
             set({
               user: mapApiUser(res.data.user),
               isAuthenticated: true,
               isPhoneVerified: Boolean(res.data.user.is_phone_verified),
+              pendingPhone: res.data.user.phone_number ?? null,
             });
           }
         } finally {
@@ -84,13 +74,16 @@ export const useAuthStore = create<AuthState>()(
       register: async (data) => {
         set({ isLoading: true });
         try {
-          const res = await api.post<ApiUser>("/auth/register", {
+          const res = await venuApi.auth.register({
             full_name: data.fullName,
             email: data.email,
             phone_number: data.phone,
             password: data.password,
           });
           if (res.data) {
+            if (res.data.tokens?.access_token) {
+              setAccessToken(res.data.tokens.access_token);
+            }
             set({
               user: mapApiUser(res.data),
               isAuthenticated: true,
@@ -104,10 +97,10 @@ export const useAuthStore = create<AuthState>()(
       },
 
       sendOtp: async (phoneNumber, purpose = "REGISTRATION") => {
-        const res = await api.post<{ verification_id: string; expires_in: number }>(
-          "/auth/otp/send",
-          { phone_number: phoneNumber, purpose },
-        );
+        const res = await venuApi.auth.sendOtp({
+          phone_number: phoneNumber,
+          purpose,
+        });
         const verificationId = res.data?.verification_id ?? "";
         set({ pendingPhone: phoneNumber, pendingVerificationId: verificationId || null });
         return verificationId;
@@ -116,8 +109,18 @@ export const useAuthStore = create<AuthState>()(
       verifyOtp: async (verificationId, otp) => {
         set({ isLoading: true });
         try {
-          await api.post("/auth/otp/verify", { verification_id: verificationId, otp });
-          set({ isPhoneVerified: true, pendingVerificationId: null });
+          const res = await venuApi.auth.verifyOtp({
+            verification_id: verificationId,
+            otp,
+          });
+          if (res.data?.tokens?.access_token) {
+            setAccessToken(res.data.tokens.access_token);
+          }
+          set({
+            isPhoneVerified: true,
+            pendingVerificationId: null,
+            ...(res.data?.user ? { user: mapApiUser(res.data.user), isAuthenticated: true } : {}),
+          });
         } finally {
           set({ isLoading: false });
         }
@@ -127,7 +130,7 @@ export const useAuthStore = create<AuthState>()(
         if (!getAccessToken()) return;
         set({ isLoading: true });
         try {
-          const res = await api.get<ApiUser>("/auth/me");
+          const res = await venuApi.auth.me();
           if (res.data) {
             set({
               user: mapApiUser(res.data),
@@ -136,11 +139,16 @@ export const useAuthStore = create<AuthState>()(
             });
           }
         } catch {
-          set({ user: null, isAuthenticated: false });
+          set({ user: null, isAuthenticated: false, isPhoneVerified: false });
           setAccessToken(null);
         } finally {
           set({ isLoading: false });
         }
+      },
+
+      updateCityPreference: async (citySlugOrId) => {
+        if (!getAccessToken() || !get().isAuthenticated) return;
+        await venuApi.auth.updateCity(citySlugOrId).catch(() => {});
       },
 
       logout: () => {
@@ -152,7 +160,7 @@ export const useAuthStore = create<AuthState>()(
           pendingPhone: null,
           pendingVerificationId: null,
         });
-        api.post("/auth/logout").catch(() => {});
+        venuApi.auth.logout().catch(() => {});
       },
 
       setUser: (user) => set({ user }),

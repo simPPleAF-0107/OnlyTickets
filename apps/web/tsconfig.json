@@ -19,7 +19,10 @@
       }
     ],
     "paths": {
-      "@/*": ["./src/*"]
+      "@/*": ["./src/*"],
+      "@venu/api-client": ["../../packages/api-client/src/index.ts"],
+      "@venu/shared-types": ["../../packages/shared-types/src/index.ts"],
+      "@venu/venue-engine-core": ["../../packages/venue-engine-core/src/index.ts"]
     }
   },
   "include": [
