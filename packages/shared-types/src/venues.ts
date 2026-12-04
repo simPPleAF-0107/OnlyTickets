@@ -68,6 +68,8 @@ export interface SeatMapDTO {
   venue_name?: string | null;
   venue_type?: VenueArchetype;
   configuration_id: string | null;
+  stage_configuration?: Record<string, unknown> | null;
+  environment_settings?: Record<string, unknown> | null;
   sections: SeatMapSectionDTO[];
   seats: SeatMapSeatDTO[];
   total_seats: number;
