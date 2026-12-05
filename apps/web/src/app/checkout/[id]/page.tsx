@@ -76,6 +76,8 @@ function CheckoutContent() {
       const verifyRes = await venuApi.payments.verify(
         booking.id,
         `pay_sandbox_${orderId}`,
+        "",
+        orderId,
       );
       if (verifyRes.data?.status === "CONFIRMED") {
         toast.success("Booking confirmed!");

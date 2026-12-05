@@ -94,12 +94,16 @@ export interface PaymentOrderDTO {
   payment_method: PaymentMethodType;
   status: string;
   gateway: string;
+  sandbox_mode?: boolean;
+  razorpay_key_id?: string | null;
 }
 
 export interface PaymentVerifyDTO {
   booking_id: string;
   booking_reference: string;
   status: BookingStatus;
+  order_id?: string;
+  gateway?: string;
   confirmed_at: string | null;
   tickets: TicketDTO[];
 }

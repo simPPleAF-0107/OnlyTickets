@@ -1,9 +1,6 @@
-"""Payment API routes (sandbox order creation + verification with DB persistence)."""
+"""Payment API routes (Razorpay SDK + HMAC verification + sandbox preservation)."""
 
 from __future__ import annotations
-
-import secrets
-from uuid import uuid4
 
 from fastapi import APIRouter, Body, Depends, HTTPException, Request
 from pydantic import BaseModel
@@ -12,8 +9,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.database import get_async_session
 from app.dependencies import get_current_user
 from app.modules.auth.models import User
-from app.modules.bookings.service import BookingService
-from app.modules.payments.models import Payment
+from app.modules.payments.service import PaymentService
 from app.realtime.manager import seat_ws_manager
 
 router = APIRouter()
@@ -25,9 +21,15 @@ class CreateOrderBody(BaseModel):
 
 
 class VerifyPaymentBody(BaseModel):
-    booking_id: str
-    payment_id: str
+    booking_id: str | None = None
+    order_id: str | None = None
+    payment_id: str | None = None
     signature: str = ""
+    razorpay_order_id: str | None = None
+    razorpay_payment_id: str | None = None
+    razorpay_signature: str | None = None
+    amount_minor: int | None = None
+    currency: str | None = None
 
 
 @router.post("/create-order")
@@ -38,125 +40,88 @@ async def create_payment_order(
     user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_async_session),
 ):
-    """Create a payment order and persist a CREATED Payment record."""
+    """Create a Razorpay or sandbox payment order persisted in PostgreSQL."""
     target_booking_id = body.booking_id if body else booking_id
     target_method = body.payment_method if body else payment_method
     if not target_booking_id:
         raise HTTPException(status_code=422, detail="booking_id is required")
 
-    service = BookingService(db)
-    booking = await service.get_booking(target_booking_id)
-    if not booking or booking.user_id != user.id:
-        raise HTTPException(status_code=404, detail="Booking not found")
-    if booking.status != "PENDING_PAYMENT":
-        raise HTTPException(status_code=400, detail="Booking not in payable state")
-
-    order_id = f"order_{secrets.token_hex(12)}"
-    payment = Payment(
-        id=str(uuid4()),
-        booking_id=booking.id,
-        provider="razorpay_sandbox",
-        provider_order_id=order_id,
-        method=target_method.lower(),
-        amount_minor=booking.total_minor,
-        currency=booking.currency,
-        status="CREATED",
-        signature_verified=False,
-        idempotency_key=f"ord_{booking.id}_{secrets.token_hex(6)}",
+    service = PaymentService(db)
+    order_data = await service.create_order(
+        booking_id=target_booking_id,
+        user=user,
+        payment_method=target_method,
     )
-    db.add(payment)
-    await db.flush()
-
-    return {
-        "success": True,
-        "data": {
-            "order_id": order_id,
-            "payment_record_id": payment.id,
-            "booking_id": booking.id,
-            "amount_minor": booking.total_minor,
-            "currency": booking.currency,
-            "payment_method": target_method.upper(),
-            "status": "CREATED",
-            "gateway": "razorpay_sandbox",
-        },
-    }
+    return {"success": True, "data": order_data}
 
 
 @router.post("/verify")
 async def verify_payment(
     booking_id: str | None = None,
+    order_id: str | None = None,
     payment_id: str | None = None,
     signature: str = "",
     body: VerifyPaymentBody | None = Body(default=None),
     user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_async_session),
 ):
-    """Verify sandbox payment completion, confirm booking, and issue QR tickets."""
-    target_booking_id = body.booking_id if body else booking_id
-    target_payment_id = body.payment_id if body else payment_id
-    if not target_booking_id or not target_payment_id:
-        raise HTTPException(status_code=422, detail="booking_id and payment_id are required")
+    """
+    Verify payment server-side (HMAC-SHA256 + gateway & booking checks),
+    confirm booking, issue tickets, commit, and broadcast SEAT_SOLD.
+    """
+    target_booking_id = (body.booking_id if body else None) or booking_id
+    target_order_id = (
+        (body.razorpay_order_id or body.order_id) if body else order_id
+    )
+    target_payment_id = (
+        (body.razorpay_payment_id or body.payment_id) if body else payment_id
+    )
+    target_signature = (
+        (body.razorpay_signature if body.razorpay_signature is not None else body.signature)
+        if body
+        else signature
+    )
 
-    service = BookingService(db)
-    existing = await service.get_booking(target_booking_id)
-    if not existing or existing.user_id != user.id:
-        raise HTTPException(status_code=404, detail="Booking not found")
+    if not target_payment_id:
+        raise HTTPException(status_code=422, detail="payment_id is required")
+    if not target_booking_id and not target_order_id:
+        raise HTTPException(status_code=422, detail="booking_id or order_id is required")
 
-    try:
-        booking = await service.confirm_booking(existing.id)
-        payment = Payment(
-            id=str(uuid4()),
-            booking_id=booking.id,
-            provider="razorpay_sandbox",
-            provider_payment_id=target_payment_id,
-            amount_minor=booking.total_minor,
-            currency=booking.currency,
-            status="CAPTURED",
-            signature_verified=True,
-            idempotency_key=f"pay_{booking.id}_{secrets.token_hex(6)}",
-        )
-        db.add(payment)
-        await db.flush()
+    service = PaymentService(db)
+    result = await service.verify_payment(
+        user=user,
+        booking_id=target_booking_id,
+        order_id=target_order_id,
+        payment_id=target_payment_id,
+        signature=target_signature,
+        amount_minor=body.amount_minor if body else None,
+        currency=body.currency if body else None,
+    )
 
-        enriched = await service.get_booking(booking.id)
-        sold_seat_ids = [
-            bs.venue_seat_id
-            for bs in ((enriched.seats if enriched else None) or [])
-            if bs.venue_seat_id
-        ]
-        tickets = [
-            {
-                "ticket_code": bs.ticket.ticket_code,
-                "qr_data_hash": bs.ticket.qr_data_hash,
-                "status": bs.ticket.status,
-            }
-            for bs in ((enriched.seats if enriched else None) or [])
-            if bs.ticket
-        ]
+    booking = result["booking"]
+    await db.commit()
+    await seat_ws_manager.broadcast_seat_event(
+        schedule_id=booking.event_schedule_id,
+        event_type="SEAT_SOLD",
+        seat_ids=result["sold_seat_ids"],
+    )
 
-        await db.commit()
-        await seat_ws_manager.broadcast_seat_event(
-            schedule_id=booking.event_schedule_id,
-            event_type="SEAT_SOLD",
-            seat_ids=sold_seat_ids,
-        )
-
-        return {
-            "success": True,
-            "data": {
-                "booking_id": booking.id,
-                "booking_reference": booking.booking_reference,
-                "status": booking.status,
-                "confirmed_at": booking.confirmed_at.isoformat() if booking.confirmed_at else None,
-                "tickets": tickets,
-            },
-        }
-    except ValueError as e:
-        raise HTTPException(status_code=400, detail=str(e))
+    return {
+        "success": True,
+        "data": {
+            "booking_id": booking.id,
+            "booking_reference": booking.booking_reference,
+            "status": booking.status,
+            "order_id": result["order_id"],
+            "gateway": result["gateway"],
+            "confirmed_at": booking.confirmed_at.isoformat() if booking.confirmed_at else None,
+            "tickets": result["tickets"],
+        },
+    }
 
 
 @router.post("/webhooks/razorpay")
 async def razorpay_webhook(request: Request, db: AsyncSession = Depends(get_async_session)):
-    """Receive Razorpay payment webhooks (signature & idempotent handling in Phase 2C)."""
+    """Receive Razorpay payment webhooks (signature & idempotent handling implemented in Batch 2)."""
     _ = await request.json()
     return {"success": True, "message": "Webhook received"}

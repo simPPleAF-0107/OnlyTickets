@@ -94,9 +94,10 @@ export function createOnlyTicketsApi(client: VenuHttpClient) {
           booking_id: bookingId,
           payment_method: paymentMethod,
         }),
-      verify: (bookingId: string, paymentId: string, signature = '') =>
+      verify: (bookingId: string, paymentId: string, signature = '', orderId?: string) =>
         client.post<PaymentVerifyDTO>('/payments/verify', {
           booking_id: bookingId,
+          order_id: orderId,
           payment_id: paymentId,
           signature,
         }),
